@@ -1,0 +1,665 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { RisoRenderer } from './gl/renderer'
+import { makeDemoImage } from './demoImage'
+import { INKS, PAPERS, PRESETS, defaultState, inkById } from './inks'
+import { MAX_LAYERS, SEP_MODES, TEX_MODES, makeLayer, type InkLayer, type StudioState } from './types'
+import { Section, Select, Slider } from './components/controls'
+
+const PREVIEW_MAX = 2048
+const EXPORT_MAX = 4200
+
+function fitInto(w: number, h: number, max: number) {
+  const s = Math.min(1, max / Math.max(w, h))
+  return { w: Math.round(w * s), h: Math.round(h * s) }
+}
+
+function downscale(src: CanvasImageSource, sw: number, sh: number, max: number): HTMLCanvasElement {
+  const { w, h } = fitInto(sw, sh, max)
+  const c = document.createElement('canvas')
+  c.width = w
+  c.height = h
+  const ctx = c.getContext('2d')!
+  ctx.imageSmoothingQuality = 'high'
+  ctx.drawImage(src, 0, 0, w, h)
+  return c
+}
+
+const rand = (a: number, b: number) => a + Math.random() * (b - a)
+const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)]
+
+const STORE_KEY = 'inkdrum-state-v1'
+
+function restoreState(): StudioState {
+  try {
+    const raw = localStorage.getItem(STORE_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw) as StudioState
+      if (Array.isArray(parsed.layers)) return { ...defaultState(), ...parsed }
+    }
+  } catch {
+    // corrupted store — fall through to defaults
+  }
+  return defaultState()
+}
+
+export default function App() {
+  const [state, setState] = useState<StudioState>(restoreState)
+  const [glError, setGlError] = useState<string | null>(null)
+  const [imgName, setImgName] = useState('SAMPLE — SUNSET.TEST')
+  const [imgDims, setImgDims] = useState({ w: 0, h: 0 })
+  const [zoom, setZoom] = useState<'fit' | number>('fit')
+  const [busy, setBusy] = useState(false)
+  const [dragOver, setDragOver] = useState(false)
+
+  const rendererRef = useRef<RisoRenderer | null>(null)
+  const previewRef = useRef<HTMLCanvasElement | null>(null) // downscaled source
+  const fullRef = useRef<HTMLCanvasElement | null>(null) // full-res source
+  const viewportRef = useRef<HTMLDivElement | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const [viewport, setViewport] = useState({ w: 800, h: 600 })
+
+  const loadSource = useCallback((src: CanvasImageSource, w: number, h: number) => {
+    const full = downscale(src, w, h, EXPORT_MAX)
+    const preview = downscale(full, full.width, full.height, PREVIEW_MAX)
+    fullRef.current = full
+    previewRef.current = preview
+    rendererRef.current?.setImage(preview)
+    setImgDims({ w: full.width, h: full.height })
+  }, [])
+
+  const canvasRef = useCallback(
+    (el: HTMLCanvasElement | null) => {
+      if (el && !rendererRef.current) {
+        try {
+          rendererRef.current = new RisoRenderer(el)
+        } catch {
+          setGlError('THIS PRESS NEEDS WEBGL2 — TRY A CURRENT BROWSER.')
+          return
+        }
+        const demo = makeDemoImage()
+        loadSource(demo, demo.width, demo.height)
+      }
+    },
+    [loadSource],
+  )
+
+  // ---- persist the job ticket ----
+  useEffect(() => {
+    const t = setTimeout(() => {
+      try {
+        localStorage.setItem(STORE_KEY, JSON.stringify(state))
+      } catch {
+        // storage full/blocked — persistence is best-effort
+      }
+    }, 250)
+    return () => clearTimeout(t)
+  }, [state])
+
+  const loadFile = useCallback(
+    async (file: File) => {
+      if (!file.type.startsWith('image/')) return
+      try {
+        const bmp = await createImageBitmap(file)
+        loadSource(bmp, bmp.width, bmp.height)
+        setImgName(file.name.toUpperCase())
+        bmp.close()
+      } catch {
+        // unreadable file — ignore
+      }
+    },
+    [loadSource],
+  )
+
+  // ---- render loop (rAF-throttled) ----
+  const frameReq = useRef(0)
+  useEffect(() => {
+    cancelAnimationFrame(frameReq.current)
+    frameReq.current = requestAnimationFrame(() => {
+      const r = rendererRef.current
+      const p = previewRef.current
+      if (r && p) r.render(state, p.width, p.height)
+    })
+    return () => cancelAnimationFrame(frameReq.current)
+  }, [state, imgDims])
+
+  // ---- viewport tracking ----
+  useEffect(() => {
+    const el = viewportRef.current
+    if (!el) return
+    const ro = new ResizeObserver(([e]) => {
+      setViewport({ w: e.contentRect.width, h: e.contentRect.height })
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  // ---- paste to load ----
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const f = e.clipboardData?.files?.[0]
+      if (f) loadFile(f)
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [loadFile])
+
+  const pw = previewRef.current?.width ?? 1
+  const ph = previewRef.current?.height ?? 1
+  const fitScale = Math.min((viewport.w - 64) / pw, (viewport.h - 64) / ph, 3)
+  const scale = zoom === 'fit' ? fitScale : zoom
+  const displayW = Math.max(40, pw * scale)
+  const zoomPct = Math.round(scale * 100)
+
+  const selected = state.layers.find((l) => l.id === state.selectedId) ?? null
+
+  const set = (patch: Partial<StudioState>) => setState((s) => ({ ...s, ...patch }))
+  const setLayer = (id: string, patch: Partial<InkLayer>) =>
+    setState((s) => ({
+      ...s,
+      layers: s.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)),
+    }))
+
+  const addLayer = () => {
+    setState((s) => {
+      if (s.layers.length >= MAX_LAYERS) return s
+      const used = new Set(s.layers.map((l) => l.inkId))
+      const ink = INKS.find((i) => !used.has(i.id)) ?? INKS[0]
+      const layer = makeLayer(ink.id, {
+        sep: 9,
+        angle: [15, 75, 0, 45, 30, 60][s.layers.length % 6],
+        offX: rand(-3, 3),
+        offY: rand(-3, 3),
+        rot: rand(-0.3, 0.3),
+      })
+      return { ...s, layers: [...s.layers, layer], selectedId: layer.id }
+    })
+  }
+
+  const removeLayer = (id: string) =>
+    setState((s) => {
+      const layers = s.layers.filter((l) => l.id !== id)
+      return { ...s, layers, selectedId: s.selectedId === id ? (layers[0]?.id ?? null) : s.selectedId }
+    })
+
+  const moveLayer = (id: string, dir: -1 | 1) =>
+    setState((s) => {
+      const i = s.layers.findIndex((l) => l.id === id)
+      const j = i + dir
+      if (i < 0 || j < 0 || j >= s.layers.length) return s
+      const layers = [...s.layers]
+      ;[layers[i], layers[j]] = [layers[j], layers[i]]
+      return { ...s, layers }
+    })
+
+  const applyPreset = (id: string) => {
+    const p = PRESETS.find((x) => x.id === id)
+    if (!p) return
+    const patch = p.build()
+    setState((s) => {
+      const merged = { ...s, ...patch }
+      merged.selectedId = merged.layers[0]?.id ?? null
+      return merged
+    })
+  }
+
+  const randomize = () => {
+    const n = Math.random() < 0.45 ? 2 : Math.random() < 0.8 ? 3 : 4
+    const shuffled = [...INKS].sort(() => Math.random() - 0.5)
+    const chosen = shuffled.slice(0, n)
+    const seps = [[0, 2], [0, 2, 10], [0, 1, 2, 3], [8, 9, 10], [0, 5, 7], [4, 2, 1]]
+    const sepSet = pick(seps.filter((x) => x.length <= n))
+    const texMode = pick([0, 0, 1, 2, 3, 3, 4, 5])
+    const layers = chosen.map((ink, i) =>
+      makeLayer(ink.id, {
+        sep: sepSet[i % sepSet.length],
+        tex: Math.random() < 0.7 ? texMode : pick([0, 1, 2, 3, 4, 5, 6]),
+        scale: rand(2.5, 9),
+        angle: [15, 75, 0, 45][i % 4] + rand(-4, 4),
+        density: rand(0.85, 1.4),
+        contrast: rand(0.95, 1.35),
+        offX: rand(-4, 4),
+        offY: rand(-4, 4),
+        rot: rand(-0.4, 0.4),
+      }),
+    )
+    setState((s) => ({
+      ...s,
+      layers,
+      selectedId: layers[0].id,
+      paperId: pick(PAPERS.filter((p) => p.id !== 'custom')).id,
+      paperTex: rand(0.2, 0.7),
+      bleed: rand(0.2, 0.6),
+      roller: rand(0.1, 0.4),
+      grain: rand(0.1, 0.4),
+    }))
+  }
+
+  const shake = (id: string) =>
+    setLayer(id, {
+      offX: rand(-5, 5),
+      offY: rand(-5, 5),
+      rot: rand(-0.6, 0.6),
+      seed: Math.random() * 100,
+    })
+
+  const exportPng = async (mult: number) => {
+    const r = rendererRef.current
+    const full = fullRef.current
+    const preview = previewRef.current
+    if (!r || !full || !preview || busy) return
+    setBusy(true)
+    await new Promise((res) => setTimeout(res, 30)) // let button state paint
+    try {
+      const { w, h } = fitInto(full.width * mult, full.height * mult, EXPORT_MAX * 2)
+      r.setImage(full)
+      r.render(state, w, h)
+      const blob = await new Promise<Blob | null>((res) => r.canvas.toBlob(res, 'image/png'))
+      if (blob) {
+        const a = document.createElement('a')
+        a.href = URL.createObjectURL(blob)
+        a.download = `inkdrum-print-${Date.now().toString(36)}.png`
+        a.click()
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+      }
+    } finally {
+      r.setImage(preview)
+      r.render(state, preview.width, preview.height)
+      setBusy(false)
+    }
+  }
+
+  const inkCount = state.layers.filter((l) => l.enabled).length
+  const paperName = PAPERS.find((p) => p.id === state.paperId)?.name ?? 'CUSTOM'
+  const jobTicket = useMemo(
+    () => `${inkCount} COLOR${inkCount === 1 ? '' : 'S'} / ${paperName}`,
+    [inkCount, paperName],
+  )
+
+  return (
+    <div
+      className="app"
+      onDragOver={(e) => {
+        e.preventDefault()
+        setDragOver(true)
+      }}
+      onDragLeave={(e) => {
+        if (e.target === e.currentTarget) setDragOver(false)
+      }}
+      onDrop={(e) => {
+        e.preventDefault()
+        setDragOver(false)
+        const f = e.dataTransfer.files?.[0]
+        if (f) loadFile(f)
+      }}
+    >
+      {dragOver && (
+        <div className="drop-veil">
+          <div className="drop-veil-card">FEED THE MACHINE ↓</div>
+        </div>
+      )}
+
+      <header className="masthead">
+        <div className="brand">
+          <span className="brand-mark">◉</span>
+          <h1>
+            INKDRUM<span className="brand-tm">™</span>
+          </h1>
+          <span className="brand-sub">RISOGRAPH PRINT SHOP — EST. 2026</span>
+        </div>
+        <div className="masthead-actions">
+          <span className="job-ticket">{jobTicket}</span>
+          <button className="btn btn-yellow" onClick={randomize}>
+            ⚄ RANDOM RUN
+          </button>
+          <button className="btn btn-pink" disabled={busy} onClick={() => exportPng(1)}>
+            {busy ? 'PRINTING…' : '⇩ EXPORT PRINT'}
+          </button>
+        </div>
+      </header>
+
+      <div className="workbench">
+        {/* ---------------- LEFT ---------------- */}
+        <aside className="rail rail-left">
+          <Section num="01" title="ORIGINAL" accent="var(--riso-yellow)">
+            <button
+              className="dropzone"
+              onClick={() => fileInputRef.current?.click()}
+              title="Load an image"
+            >
+              <span className="dz-icon">⎙</span>
+              <span className="dz-label">DROP / CLICK / PASTE</span>
+              <span className="dz-hint">PNG · JPG · WEBP</span>
+            </button>
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="image/*"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) loadFile(f)
+                e.target.value = ''
+              }}
+            />
+            <div className="file-readout">
+              <span className="file-name" title={imgName}>
+                {imgName}
+              </span>
+              <span className="file-dims">
+                {imgDims.w}×{imgDims.h}
+              </span>
+            </div>
+          </Section>
+
+          <Section num="02" title="INK DRUMS" accent="var(--riso-pink)">
+            <ol className="drum-list">
+              {state.layers.map((l, i) => {
+                const ink = inkById(l.inkId)
+                return (
+                  <li
+                    key={l.id}
+                    className={`drum ${l.id === state.selectedId ? 'is-selected' : ''} ${l.enabled ? '' : 'is-off'}`}
+                  >
+                    <button className="drum-main" onClick={() => set({ selectedId: l.id })} title="Select drum">
+                      <span className="drum-chip" style={{ background: ink.hex }} />
+                      <span className="drum-name">
+                        {ink.name}
+                        {ink.fluoro && <em className="fluoro-tag">FLUO</em>}
+                      </span>
+                      <span className="drum-sep">{SEP_MODES[l.sep]?.short}</span>
+                    </button>
+                    <div className="drum-tools">
+                      <button title="Move up" disabled={i === 0} onClick={() => moveLayer(l.id, -1)}>
+                        ↑
+                      </button>
+                      <button
+                        title="Move down"
+                        disabled={i === state.layers.length - 1}
+                        onClick={() => moveLayer(l.id, 1)}
+                      >
+                        ↓
+                      </button>
+                      <button
+                        title={l.enabled ? 'Mute drum' : 'Unmute drum'}
+                        className={l.enabled ? 'is-on' : ''}
+                        onClick={() => setLayer(l.id, { enabled: !l.enabled })}
+                      >
+                        {l.enabled ? '●' : '○'}
+                      </button>
+                    </div>
+                  </li>
+                )
+              })}
+            </ol>
+            <button
+              className="btn btn-block btn-outline"
+              disabled={state.layers.length >= MAX_LAYERS}
+              onClick={addLayer}
+            >
+              + LOAD DRUM ({state.layers.length}/{MAX_LAYERS})
+            </button>
+          </Section>
+
+          <Section num="03" title="HOUSE RECIPES" accent="var(--riso-blue)">
+            <div className="preset-list">
+              {PRESETS.map((p) => (
+                <button key={p.id} className="preset" onClick={() => applyPreset(p.id)}>
+                  <span className="preset-name">{p.name}</span>
+                  <span className="preset-desc">{p.desc}</span>
+                </button>
+              ))}
+            </div>
+          </Section>
+
+          <footer className="rail-foot">
+            SOY INK · SHAKE WELL BEFORE USE
+            <br />
+            MISPRINTS ARE THE POINT ◉
+          </footer>
+        </aside>
+
+        {/* ---------------- CENTER ---------------- */}
+        <main className="pressbed" ref={viewportRef}>
+          <div className="pressbed-scroll">
+            {glError ? (
+              <div className="gl-error">{glError}</div>
+            ) : (
+              <div className="print" style={{ width: displayW }}>
+                <canvas ref={canvasRef} />
+              </div>
+            )}
+          </div>
+          <div className="pressbed-hud">
+            <button
+              className="hud-btn"
+              onClick={() => setZoom(Math.max(0.1, (zoom === 'fit' ? fitScale : zoom) / 1.25))}
+            >
+              −
+            </button>
+            <button className="hud-zoom" onClick={() => setZoom('fit')} title="Fit to bed">
+              {zoomPct}%
+            </button>
+            <button
+              className="hud-btn"
+              onClick={() => setZoom(Math.min(4, (zoom === 'fit' ? fitScale : zoom) * 1.25))}
+            >
+              +
+            </button>
+            <span className="hud-sep" />
+            <button
+              className={`hud-btn hud-wide ${zoom === 'fit' ? 'is-active' : ''}`}
+              onClick={() => setZoom('fit')}
+            >
+              FIT
+            </button>
+            <button className={`hud-btn hud-wide ${zoom === 1 ? 'is-active' : ''}`} onClick={() => setZoom(1)}>
+              1:1
+            </button>
+          </div>
+        </main>
+
+        {/* ---------------- RIGHT ---------------- */}
+        <aside className="rail rail-right">
+          {selected ? (
+            <Section num="04" title="DRUM SETTINGS" accent={inkById(selected.inkId).hex}>
+              <div className="swatch-grid" role="listbox" aria-label="Riso ink">
+                {INKS.map((ink) => (
+                  <button
+                    key={ink.id}
+                    className={`swatch ${ink.id === selected.inkId ? 'is-active' : ''}`}
+                    style={{ background: ink.hex }}
+                    title={ink.name + (ink.fluoro ? ' (FLUORESCENT)' : '')}
+                    onClick={() => setLayer(selected.id, { inkId: ink.id })}
+                  />
+                ))}
+              </div>
+              <div className="ink-readout">
+                <b>{inkById(selected.inkId).name}</b>
+                <span>{inkById(selected.inkId).hex.toUpperCase()}</span>
+              </div>
+
+              <Select
+                label="PULLS FROM"
+                value={selected.sep}
+                options={SEP_MODES.map((m) => ({ value: m.id, label: m.name }))}
+                onChange={(v) => setLayer(selected.id, { sep: parseInt(v) })}
+              />
+              <Slider
+                label="INK DENSITY"
+                value={selected.density}
+                min={0}
+                max={2}
+                fmt={(v) => `${Math.round(v * 100)}%`}
+                onChange={(v) => setLayer(selected.id, { density: v })}
+              />
+              <Slider
+                label="PLATE CONTRAST"
+                value={selected.contrast}
+                min={0.2}
+                max={2.5}
+                onChange={(v) => setLayer(selected.id, { contrast: v })}
+              />
+
+              <Select
+                label="SCREEN"
+                value={selected.tex}
+                options={TEX_MODES.map((m) => ({ value: m.id, label: m.name }))}
+                onChange={(v) => setLayer(selected.id, { tex: parseInt(v) })}
+              />
+              {selected.tex !== 6 && (
+                <Slider
+                  label={selected.tex === 3 || selected.tex === 4 ? 'SCREEN PITCH' : 'GRAIN SIZE'}
+                  value={selected.scale}
+                  min={1.5}
+                  max={20}
+                  step={0.1}
+                  fmt={(v) => `${v.toFixed(1)}PX`}
+                  onChange={(v) => setLayer(selected.id, { scale: v })}
+                />
+              )}
+              {(selected.tex === 3 || selected.tex === 4) && (
+                <Slider
+                  label="SCREEN ANGLE"
+                  value={selected.angle}
+                  min={0}
+                  max={90}
+                  step={1}
+                  fmt={(v) => `${v.toFixed(0)}°`}
+                  onChange={(v) => setLayer(selected.id, { angle: v })}
+                />
+              )}
+
+              <div className="reg-block">
+                <div className="reg-head">
+                  <span>REGISTRATION</span>
+                  <button className="btn btn-mini" onClick={() => shake(selected.id)}>
+                    ✷ SHAKE
+                  </button>
+                </div>
+                <Slider
+                  label="OFFSET X"
+                  value={selected.offX}
+                  min={-20}
+                  max={20}
+                  step={0.5}
+                  fmt={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}PX`}
+                  onChange={(v) => setLayer(selected.id, { offX: v })}
+                />
+                <Slider
+                  label="OFFSET Y"
+                  value={selected.offY}
+                  min={-20}
+                  max={20}
+                  step={0.5}
+                  fmt={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}PX`}
+                  onChange={(v) => setLayer(selected.id, { offY: v })}
+                />
+                <Slider
+                  label="SKEW"
+                  value={selected.rot}
+                  min={-2}
+                  max={2}
+                  step={0.05}
+                  fmt={(v) => `${v.toFixed(2)}°`}
+                  onChange={(v) => setLayer(selected.id, { rot: v })}
+                />
+              </div>
+
+              <button className="btn btn-block btn-danger" onClick={() => removeLayer(selected.id)}>
+                ✕ EJECT DRUM
+              </button>
+            </Section>
+          ) : (
+            <Section num="04" title="DRUM SETTINGS">
+              <p className="empty-note">NO DRUM LOADED — ADD ONE ON THE LEFT.</p>
+            </Section>
+          )}
+
+          <Section num="05" title="PAPER STOCK" accent="var(--riso-teal)">
+            <div className="paper-grid">
+              {PAPERS.filter((p) => p.id !== 'custom').map((p) => (
+                <button
+                  key={p.id}
+                  className={`paper-chip ${state.paperId === p.id ? 'is-active' : ''}`}
+                  onClick={() => set({ paperId: p.id })}
+                >
+                  <span className="paper-chip-color" style={{ background: p.hex }} />
+                  {p.name}
+                </button>
+              ))}
+              <label className={`paper-chip paper-custom ${state.paperId === 'custom' ? 'is-active' : ''}`}>
+                <input
+                  type="color"
+                  value={state.paperColor}
+                  onChange={(e) => set({ paperId: 'custom', paperColor: e.target.value })}
+                />
+                <span className="paper-chip-color" style={{ background: state.paperColor }} />
+                CUSTOM
+              </label>
+            </div>
+            <Slider
+              label="PAPER TOOTH"
+              value={state.paperTex}
+              min={0}
+              max={1}
+              fmt={(v) => `${Math.round(v * 100)}%`}
+              onChange={(v) => set({ paperTex: v })}
+            />
+          </Section>
+
+          <Section num="06" title="PRESS CONDITION" accent="var(--riso-orange)">
+            <Slider
+              label="INK SPREAD"
+              value={state.bleed}
+              min={0}
+              max={1}
+              fmt={(v) => `${Math.round(v * 100)}%`}
+              onChange={(v) => set({ bleed: v })}
+            />
+            <Slider
+              label="ROLLER WOBBLE"
+              value={state.roller}
+              min={0}
+              max={1}
+              fmt={(v) => `${Math.round(v * 100)}%`}
+              onChange={(v) => set({ roller: v })}
+            />
+            <Slider
+              label="SCUFF + GRAIN"
+              value={state.grain}
+              min={0}
+              max={1}
+              fmt={(v) => `${Math.round(v * 100)}%`}
+              onChange={(v) => set({ grain: v })}
+            />
+          </Section>
+
+          <Section num="07" title="ORIGINAL ADJUST" accent="var(--riso-purple)">
+            <Slider
+              label="BRIGHTNESS"
+              value={state.bright}
+              min={-0.5}
+              max={0.5}
+              fmt={(v) => `${v > 0 ? '+' : ''}${Math.round(v * 200)}`}
+              onChange={(v) => set({ bright: v })}
+            />
+            <Slider label="CONTRAST" value={state.contrast} min={0.4} max={2} onChange={(v) => set({ contrast: v })} />
+            <Slider label="SATURATION" value={state.sat} min={0} max={2} onChange={(v) => set({ sat: v })} />
+          </Section>
+
+          <Section num="08" title="PRINT + SHIP" accent="var(--riso-green)">
+            <div className="export-row">
+              <button className="btn btn-block btn-pink" disabled={busy} onClick={() => exportPng(1)}>
+                {busy ? 'PRINTING…' : 'PNG · FULL SIZE'}
+              </button>
+              <button className="btn btn-block btn-outline" disabled={busy} onClick={() => exportPng(2)}>
+                PNG · 2× POSTER
+              </button>
+            </div>
+            <p className="export-note">SCREENS RE-RENDER AT EXPORT SIZE — DOTS STAY SHARP.</p>
+          </Section>
+        </aside>
+      </div>
+    </div>
+  )
+}
