@@ -39,3 +39,7 @@ simulating an actual riso workflow:
 
 State persists to localStorage. Export renders at source resolution (or 2×)
 with `preserveDrawingBuffer` + `canvas.toBlob`.
+
+## License
+
+MIT © Jackson Fall — see [LICENSE](LICENSE).
