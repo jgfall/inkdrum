@@ -29,12 +29,32 @@ simulating an actual riso workflow:
 5. **Press condition** — dot gain/ink spread, uneven roller pressure, paper
    tooth resisting ink on high fibers, pulp flecks, and finishing scuff.
 
+## Separations
+
+Two plate exports, each a ZIP of one PNG per drum plus a `JOB-SHEET.txt`
+recording ink, hex, separation source, density, screen and registration for
+every pass.
+
+- **PRESS MASTERS** — continuous-tone grayscale, black on white. No screen
+  (the Risograph rules its own — pre-screened art plus machine screening gives
+  moiré) and no simulated misregistration, so the plate is dead square and the
+  real press adds its own drift. These are what you burn stencils from.
+- **PROOF PASSES** — each drum alone on the paper stock in its ink colour,
+  screen and press wear included. These show what a pass puts on paper; they
+  each already contain the paper, so they are not layers to multiply back
+  together.
+
+Optional crop marks and registration targets sit in a trim margin outside the
+image, with a plate label in the bottom margin.
+
 ## Structure
 
 - `src/gl/shader.ts` — the whole riso model, one fragment shader
 - `src/gl/renderer.ts` — WebGL2 plumbing + uniform packing
 - `src/inks.ts` — Riso ink library (standard + fluoro drums), paper stocks, house recipes
 - `src/App.tsx` — studio UI (drums, recipes, paper, press, export)
+- `src/separations.ts` — trim marks, plate naming, job sheet
+- `src/zip.ts` — dependency-free store-method ZIP writer
 - `src/demoImage.ts` — procedural sample image so the press is never empty
 
 State persists to localStorage. Export renders at source resolution (or 2×)

@@ -1,6 +1,6 @@
-import { VERT, FRAG } from './shader'
+import { VERT, FRAG, MASTER_FRAG } from './shader'
 import { inkById, paperHex } from '../inks'
-import { MAX_LAYERS, type StudioState } from '../types'
+import { MAX_LAYERS, type InkLayer, type StudioState } from '../types'
 
 export function hexToRgb(hex: string): [number, number, number] {
   const h = hex.replace('#', '')
@@ -8,11 +8,17 @@ export function hexToRgb(hex: string): [number, number, number] {
   return [((v >> 16) & 255) / 255, ((v >> 8) & 255) / 255, (v & 255) / 255]
 }
 
+/** The drums that actually reach the paper, in print order. */
+export function pressLayers(state: StudioState): InkLayer[] {
+  return state.layers.filter((l) => l.enabled).slice(0, MAX_LAYERS)
+}
+
 const DEG = Math.PI / 180
 
 export class RisoRenderer {
   private gl: WebGL2RenderingContext
   private prog: WebGLProgram
+  private masterProg: WebGLProgram
   private tex: WebGLTexture | null = null
   imgW = 0
   imgH = 0
@@ -33,14 +39,18 @@ export class RisoRenderer {
       }
       return s
     }
-    const prog = gl.createProgram()!
-    gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERT))
-    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAG))
-    gl.linkProgram(prog)
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      throw new Error(gl.getProgramInfoLog(prog) ?? 'link failed')
+    const link = (fragSrc: string) => {
+      const p = gl.createProgram()!
+      gl.attachShader(p, compile(gl.VERTEX_SHADER, VERT))
+      gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fragSrc))
+      gl.linkProgram(p)
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+        throw new Error(gl.getProgramInfoLog(p) ?? 'link failed')
+      }
+      return p
     }
-    this.prog = prog
+    this.prog = link(FRAG)
+    this.masterProg = link(MASTER_FRAG)
 
     const buf = gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, buf)
@@ -64,24 +74,20 @@ export class RisoRenderer {
     this.imgH = source.height
   }
 
-  render(state: StudioState, outW: number, outH: number) {
+  /** Feed the whole press state to a program. `only` isolates one drum. */
+  private bind(prog: WebGLProgram, state: StudioState, only: number) {
     const gl = this.gl
-    if (!this.tex) return
-    if (this.canvas.width !== outW || this.canvas.height !== outH) {
-      this.canvas.width = outW
-      this.canvas.height = outH
-    }
-    gl.viewport(0, 0, outW, outH)
-    gl.useProgram(this.prog)
-    const u = (n: string) => gl.getUniformLocation(this.prog, n)
+    gl.useProgram(prog)
+    const u = (n: string) => gl.getUniformLocation(prog, n)
 
     gl.activeTexture(gl.TEXTURE0)
     gl.bindTexture(gl.TEXTURE_2D, this.tex)
     gl.uniform1i(u('u_img'), 0)
     gl.uniform2f(u('u_imgRes'), this.imgW, this.imgH)
 
-    const layers = state.layers.filter((l) => l.enabled).slice(0, MAX_LAYERS)
+    const layers = pressLayers(state)
     gl.uniform1i(u('u_count'), layers.length)
+    gl.uniform1i(u('u_only'), only)
     gl.uniform3fv(u('u_paper'), hexToRgb(paperHex(state)))
     gl.uniform1f(u('u_paperTex'), state.paperTex)
     gl.uniform1f(u('u_bleed'), state.bleed)
@@ -130,7 +136,37 @@ export class RisoRenderer {
     gl.uniform2fv(u('u_off[0]'), off)
     gl.uniform1fv(u('u_rot[0]'), rot)
     gl.uniform1fv(u('u_seed[0]'), seed)
+  }
 
-    gl.drawArrays(gl.TRIANGLES, 0, 3)
+  private resize(outW: number, outH: number) {
+    if (this.canvas.width !== outW || this.canvas.height !== outH) {
+      this.canvas.width = outW
+      this.canvas.height = outH
+    }
+    this.gl.viewport(0, 0, outW, outH)
+  }
+
+  render(state: StudioState, outW: number, outH: number) {
+    if (!this.tex) return
+    this.resize(outW, outH)
+    this.bind(this.prog, state, -1)
+    this.gl.drawArrays(this.gl.TRIANGLES, 0, 3)
+  }
+
+  /**
+   * One drum on its own. 'master' is the continuous-tone black plate you burn
+   * a stencil from; 'proof' is that pass alone on the paper, screen and all.
+   */
+  renderSeparation(
+    state: StudioState,
+    layerIndex: number,
+    mode: 'master' | 'proof',
+    outW: number,
+    outH: number,
+  ) {
+    if (!this.tex) return
+    this.resize(outW, outH)
+    this.bind(mode === 'master' ? this.masterProg : this.prog, state, layerIndex)
+    this.gl.drawArrays(this.gl.TRIANGLES, 0, 3)
   }
 }

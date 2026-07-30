@@ -763,6 +763,73 @@ input[type='range']::-moz-range-thumb {
   flex-direction: column;
   gap: 7px;
 }
+.sep-block {
+  border: 1.5px dashed var(--ink-soft);
+  border-radius: var(--radius);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: rgba(0, 169, 92, 0.06);
+}
+.sep-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+.sep-count {
+  font-weight: 400;
+  color: var(--ink-soft);
+  letter-spacing: 0.08em;
+}
+.sep-note {
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  color: var(--ink-soft);
+  margin-top: -2px;
+  padding-left: 1px;
+}
+
+.toggle {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  margin-top: 2px;
+  user-select: none;
+}
+.toggle input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.toggle-box {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  font-size: 9px;
+  line-height: 1;
+  background: #fff;
+  border: 1.5px solid var(--ink);
+  border-radius: 2px;
+}
+.toggle input:checked + .toggle-box {
+  background: var(--riso-green);
+  color: #fff;
+}
+.toggle input:focus-visible + .toggle-box {
+  outline: 2px solid var(--riso-pink);
+  outline-offset: 1px;
+}
+
 .export-note {
   font-size: 8px;
   letter-spacing: 0.1em;

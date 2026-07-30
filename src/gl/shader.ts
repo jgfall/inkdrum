@@ -6,7 +6,8 @@ void main(){
   gl_Position = vec4(a_pos, 0.0, 1.0);
 }`
 
-export const FRAG = `#version 300 es
+// Uniforms + the ink model itself, shared by the composite and separation passes.
+const COMMON = `#version 300 es
 precision highp float;
 in vec2 v_uv;
 out vec4 outColor;
@@ -16,6 +17,7 @@ out vec4 outColor;
 uniform sampler2D u_img;
 uniform vec2 u_imgRes;
 uniform int u_count;
+uniform int u_only;      // -1 = print every drum; otherwise isolate this one
 uniform vec3 u_paper;
 uniform float u_paperTex;
 uniform float u_bleed;
@@ -84,6 +86,14 @@ float separate(vec3 c, int mode){
   return 1.0;
 }
 
+// How much ink this drum asks for at this point, before it meets a screen.
+float coverage(int i, vec2 uv){
+  vec3 c = adjust(texture(u_img, uv).rgb);
+  float cov = separate(c, u_sep[i]);
+  cov = clamp((cov - 0.5) * u_lcon[i] + 0.5, 0.0, 1.0);
+  return clamp(cov * u_density[i], 0.0, 1.0);
+}
+
 // Lay the ink down through a screen. p is in image pixels (registered space).
 float screenInk(float cov, vec2 p, int mode, float sc, float ang, float seed){
   cov = clamp(cov, 0.0, 1.0);
@@ -126,7 +136,13 @@ float screenInk(float cov, vec2 p, int mode, float sc, float ang, float seed){
   float g = mix(0.06, 0.3, u_bleed);
   return open * smoothstep(n - g, n + g, cov * gain);
 }
+`
 
+// Composite pass — the proof on the press bed. With u_only >= 0 it prints a
+// single drum on bare paper, which is what a proof separation is.
+export const FRAG =
+  COMMON +
+  `
 void main(){
   vec2 P = v_uv * u_imgRes;
 
@@ -142,14 +158,12 @@ void main(){
   // --- ink drums, printed one pass at a time ---
   for(int i = 0; i < MAXL; i++){
     if(i >= u_count) break;
+    if(u_only >= 0 && i != u_only) continue;
     // registration: each pass lands slightly differently
     vec2 uv = rot2(v_uv - 0.5, u_rot[i]) + 0.5 + u_off[i] / u_imgRes;
     if(uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) continue;
 
-    vec3 c = adjust(texture(u_img, uv).rgb);
-    float cov = separate(c, u_sep[i]);
-    cov = clamp((cov - 0.5) * u_lcon[i] + 0.5, 0.0, 1.0);
-    cov *= u_density[i];
+    float cov = coverage(i, uv);
 
     // uneven roller pressure — soft vertical banding along the feed
     float band = fbm(vec2(uv.y * 2.2, uv.x * 0.9) + u_seed[i]);
@@ -171,4 +185,15 @@ void main(){
   col += (g2 - 0.5) * u_grain * 0.07;
 
   outColor = vec4(col, 1.0);
+}`
+
+// Master pass — the plate you actually burn a stencil from: continuous-tone
+// black on white, no screen (the Risograph rules its own), no simulated
+// misregistration (the real press supplies plenty), no paper, no scuff.
+export const MASTER_FRAG =
+  COMMON +
+  `
+void main(){
+  float cov = coverage(u_only, v_uv);
+  outColor = vec4(vec3(1.0 - cov), 1.0);
 }`

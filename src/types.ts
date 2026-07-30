@@ -55,6 +55,7 @@ export interface StudioState {
   bright: number // -0.5..0.5
   contrast: number // 0.4..2
   sat: number // 0..2
+  marks: boolean // crop + registration marks on separation exports
 }
 
 let counter = 0

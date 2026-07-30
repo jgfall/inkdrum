@@ -1,9 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { RisoRenderer } from './gl/renderer'
+import { RisoRenderer, pressLayers } from './gl/renderer'
 import { makeDemoImage } from './demoImage'
-import { INKS, PAPERS, PRESETS, defaultState, inkById } from './inks'
+import { INKS, PAPERS, PRESETS, defaultState, inkById, paperHex } from './inks'
 import { MAX_LAYERS, SEP_MODES, TEX_MODES, makeLayer, type InkLayer, type StudioState } from './types'
 import { Section, Select, Slider } from './components/controls'
+import {
+  addTrimMarks,
+  canvasToBlob,
+  download,
+  jobSheet,
+  plateFile,
+  slug,
+  type SepMode,
+} from './separations'
+import { makeZip, type ZipEntry } from './zip'
 
 const PREVIEW_MAX = 2048
 const EXPORT_MAX = 4200
@@ -48,7 +58,7 @@ export default function App() {
   const [imgName, setImgName] = useState('SAMPLE — SUNSET.TEST')
   const [imgDims, setImgDims] = useState({ w: 0, h: 0 })
   const [zoom, setZoom] = useState<'fit' | number>('fit')
-  const [busy, setBusy] = useState(false)
+  const [busy, setBusy] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
 
   const rendererRef = useRef<RisoRenderer | null>(null)
@@ -242,31 +252,63 @@ export default function App() {
       seed: Math.random() * 100,
     })
 
-  const exportPng = async (mult: number) => {
+  /** Swap in the full-res source, run `job`, then restore the preview. */
+  const onPress = async (label: string, job: (r: RisoRenderer, full: HTMLCanvasElement) => Promise<void>) => {
     const r = rendererRef.current
     const full = fullRef.current
     const preview = previewRef.current
     if (!r || !full || !preview || busy) return
-    setBusy(true)
-    await new Promise((res) => setTimeout(res, 30)) // let button state paint
+    setBusy(label)
+    await new Promise((res) => setTimeout(res, 30)) // let the button state paint
     try {
-      const { w, h } = fitInto(full.width * mult, full.height * mult, EXPORT_MAX * 2)
       r.setImage(full)
-      r.render(state, w, h)
-      const blob = await new Promise<Blob | null>((res) => r.canvas.toBlob(res, 'image/png'))
-      if (blob) {
-        const a = document.createElement('a')
-        a.href = URL.createObjectURL(blob)
-        a.download = `inkdrum-print-${Date.now().toString(36)}.png`
-        a.click()
-        setTimeout(() => URL.revokeObjectURL(a.href), 5000)
-      }
+      await job(r, full)
     } finally {
       r.setImage(preview)
       r.render(state, preview.width, preview.height)
-      setBusy(false)
+      setBusy(null)
     }
   }
+
+  const exportPng = (mult: number) =>
+    onPress('PRINTING…', async (r, full) => {
+      const { w, h } = fitInto(full.width * mult, full.height * mult, EXPORT_MAX * 2)
+      r.render(state, w, h)
+      const blob = await canvasToBlob(r.canvas)
+      if (blob) download(blob, `inkdrum-print-${Date.now().toString(36)}.png`)
+    })
+
+  const exportSeparations = (mode: SepMode) =>
+    onPress(mode === 'master' ? 'PULLING PLATES…' : 'PULLING PASSES…', async (r, full) => {
+      const layers = pressLayers(state)
+      if (!layers.length) return
+      const bg = mode === 'master' ? '#ffffff' : paperHex(state)
+      const entries: ZipEntry[] = []
+
+      for (let i = 0; i < layers.length; i++) {
+        r.renderSeparation(state, i, mode, full.width, full.height)
+        const ink = inkById(layers[i].inkId)
+        const label = `${String(i + 1).padStart(2, '0')} / ${layers.length}  ${ink.name}  ${ink.hex.toUpperCase()}  ${
+          SEP_MODES[layers[i].sep]?.name ?? ''
+        }`
+        const out = state.marks ? addTrimMarks(r.canvas, bg, label) : r.canvas
+        const blob = await canvasToBlob(out)
+        if (blob) {
+          entries.push({
+            name: plateFile(i, layers[i], mode),
+            data: new Uint8Array(await blob.arrayBuffer()),
+          })
+        }
+      }
+
+      const sheet = jobSheet(state, layers, mode, {
+        source: imgName,
+        w: full.width,
+        h: full.height,
+      })
+      entries.push({ name: 'JOB-SHEET.txt', data: new TextEncoder().encode(sheet) })
+      download(makeZip(entries), `inkdrum-${slug(imgName)}-${mode}s.zip`)
+    })
 
   const inkCount = state.layers.filter((l) => l.enabled).length
   const paperName = PAPERS.find((p) => p.id === state.paperId)?.name ?? 'CUSTOM'
@@ -311,8 +353,8 @@ export default function App() {
           <button className="btn btn-yellow" onClick={randomize}>
             ⚄ RANDOM RUN
           </button>
-          <button className="btn btn-pink" disabled={busy} onClick={() => exportPng(1)}>
-            {busy ? 'PRINTING…' : '⇩ EXPORT PRINT'}
+          <button className="btn btn-pink" disabled={!!busy} onClick={() => exportPng(1)}>
+            {busy ?? '⇩ EXPORT PRINT'}
           </button>
         </div>
       </header>
@@ -649,13 +691,50 @@ export default function App() {
 
           <Section num="08" title="PRINT + SHIP" accent="var(--riso-green)">
             <div className="export-row">
-              <button className="btn btn-block btn-pink" disabled={busy} onClick={() => exportPng(1)}>
-                {busy ? 'PRINTING…' : 'PNG · FULL SIZE'}
+              <button className="btn btn-block btn-pink" disabled={!!busy} onClick={() => exportPng(1)}>
+                {busy ?? 'PNG · FULL SIZE'}
               </button>
-              <button className="btn btn-block btn-outline" disabled={busy} onClick={() => exportPng(2)}>
+              <button className="btn btn-block btn-outline" disabled={!!busy} onClick={() => exportPng(2)}>
                 PNG · 2× POSTER
               </button>
             </div>
+
+            <div className="sep-block">
+              <div className="sep-head">
+                <span>SEPARATIONS</span>
+                <span className="sep-count">
+                  {inkCount} PLATE{inkCount === 1 ? '' : 'S'}
+                </span>
+              </div>
+              <button
+                className="btn btn-block btn-outline"
+                disabled={!!busy || inkCount === 0}
+                onClick={() => exportSeparations('master')}
+              >
+                ZIP · PRESS MASTERS
+              </button>
+              <p className="sep-note">
+                GRAYSCALE, UNSCREENED — BURN STENCILS FROM THESE.
+              </p>
+              <button
+                className="btn btn-block btn-outline"
+                disabled={!!busy || inkCount === 0}
+                onClick={() => exportSeparations('proof')}
+              >
+                ZIP · PROOF PASSES
+              </button>
+              <p className="sep-note">EACH DRUM IN INK ON STOCK, SCREEN AND ALL.</p>
+              <label className="toggle">
+                <input
+                  type="checkbox"
+                  checked={state.marks}
+                  onChange={(e) => set({ marks: e.target.checked })}
+                />
+                <span className="toggle-box">{state.marks ? '✕' : ''}</span>
+                CROP + REGISTRATION MARKS
+              </label>
+            </div>
+
             <p className="export-note">SCREENS RE-RENDER AT EXPORT SIZE — DOTS STAY SHARP.</p>
           </Section>
         </aside>

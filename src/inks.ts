@@ -211,6 +211,7 @@ export function defaultState(): StudioState {
     bright: 0,
     contrast: 1,
     sat: 1,
+    marks: true,
   }
   const merged = { ...base, ...preset }
   merged.selectedId = merged.layers[0]?.id ?? null
