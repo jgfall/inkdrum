@@ -722,8 +722,12 @@ input[type='range']::-moz-range-thumb {
 .select-wrap {
   position: relative;
 }
-.select-wrap select {
+.select-trigger {
   width: 100%;
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  text-align: left;
   font-family: inherit;
   font-size: 10px;
   font-weight: 700;
@@ -733,11 +737,15 @@ input[type='range']::-moz-range-thumb {
   border-radius: var(--radius);
   background: #fff;
   color: var(--ink);
-  appearance: none;
   cursor: pointer;
 }
-.select-wrap select:hover {
+.select-trigger:hover,
+.select-wrap.is-open .select-trigger {
   background: var(--riso-yellow);
+}
+.select-trigger:focus-visible {
+  outline: 2px solid var(--riso-pink);
+  outline-offset: 1px;
 }
 .select-arrow {
   position: absolute;
@@ -746,6 +754,62 @@ input[type='range']::-moz-range-thumb {
   transform: translateY(-50%);
   pointer-events: none;
   font-size: 9px;
+  transition: transform 0.14s cubic-bezier(0.2, 0, 0, 1);
+}
+.select-wrap.is-open .select-arrow {
+  transform: translateY(-50%) rotate(180deg);
+}
+.select-flyout {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 5px);
+  left: 0;
+  right: 0;
+  max-height: min(360px, 52vh);
+  overflow-y: auto;
+  padding: 4px;
+  background: var(--panel);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  box-shadow: 5px 5px 0 var(--ink);
+  scrollbar-width: thin;
+  scrollbar-color: var(--ink-soft) transparent;
+}
+.select-option {
+  width: 100%;
+  min-height: 40px;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+  padding: 7px 8px;
+  text-align: left;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  border-radius: var(--radius);
+  transition:
+    color 0.08s ease,
+    background-color 0.08s ease;
+}
+.select-option:hover,
+.select-option:focus-visible {
+  color: #fff;
+  background: var(--riso-blue);
+  outline: none;
+}
+.select-option.is-selected {
+  background: var(--riso-yellow);
+}
+.select-option.is-selected:hover,
+.select-option.is-selected:focus-visible {
+  color: var(--ink);
+  background: var(--riso-yellow);
+  box-shadow: inset 4px 0 0 var(--riso-pink);
+}
+.select-option-mark {
+  font-size: 13px;
+  line-height: 1;
 }
 
 /* ---------------- swatches ---------------- */

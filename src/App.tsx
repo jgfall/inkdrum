@@ -36,7 +36,6 @@ function downscale(src: CanvasImageSource, sw: number, sh: number, max: number):
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a)
 
-const STORE_KEY = 'inkdrum-state-v1'
 const RECIPES_KEY = 'inkdrum-custom-recipes-v1'
 
 interface SavedRecipe {
@@ -49,19 +48,6 @@ function mergeRecipe(state: StudioState, recipe: Partial<StudioState>): StudioSt
   const merged = { ...state, ...recipe }
   merged.selectedId = merged.layers[0]?.id ?? null
   return merged
-}
-
-function restoreState(): StudioState {
-  try {
-    const raw = localStorage.getItem(STORE_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw) as StudioState
-      if (Array.isArray(parsed.layers)) return { ...defaultState(), ...parsed }
-    }
-  } catch {
-    // corrupted store — fall through to defaults
-  }
-  return defaultState()
 }
 
 function restoreRecipes(): SavedRecipe[] {
@@ -83,7 +69,7 @@ function restoreRecipes(): SavedRecipe[] {
 }
 
 export default function App() {
-  const [state, setState] = useState<StudioState>(restoreState)
+  const [state, setState] = useState<StudioState>(defaultState)
   const [customRecipes, setCustomRecipes] = useState<SavedRecipe[]>(restoreRecipes)
   const [recipeName, setRecipeName] = useState('')
   const [glError, setGlError] = useState<string | null>(null)
@@ -92,6 +78,7 @@ export default function App() {
   const [zoom, setZoom] = useState<'fit' | number>('fit')
   const [busy, setBusy] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
+  const [layerPreview, setLayerPreview] = useState<{ id: string; patch: Partial<InkLayer> } | null>(null)
 
   const rendererRef = useRef<RisoRenderer | null>(null)
   const previewRef = useRef<HTMLCanvasElement | null>(null) // downscaled source
@@ -124,18 +111,6 @@ export default function App() {
     },
     [loadSource],
   )
-
-  // ---- persist the job ticket ----
-  useEffect(() => {
-    const t = setTimeout(() => {
-      try {
-        localStorage.setItem(STORE_KEY, JSON.stringify(state))
-      } catch {
-        // storage full/blocked — persistence is best-effort
-      }
-    }, 250)
-    return () => clearTimeout(t)
-  }, [state])
 
   useEffect(() => {
     try {
@@ -171,6 +146,16 @@ export default function App() {
     [loadSource],
   )
 
+  const renderState = useMemo<StudioState>(() => {
+    if (!layerPreview) return state
+    return {
+      ...state,
+      layers: state.layers.map((layer) =>
+        layer.id === layerPreview.id ? { ...layer, ...layerPreview.patch } : layer,
+      ),
+    }
+  }, [state, layerPreview])
+
   // ---- render loop (rAF-throttled) ----
   const frameReq = useRef(0)
   useEffect(() => {
@@ -178,10 +163,10 @@ export default function App() {
     frameReq.current = requestAnimationFrame(() => {
       const r = rendererRef.current
       const p = previewRef.current
-      if (r && p) r.render(state, p.width, p.height)
+      if (r && p) r.render(renderState, p.width, p.height)
     })
     return () => cancelAnimationFrame(frameReq.current)
-  }, [state, imgDims])
+  }, [renderState, imgDims])
 
   // ---- viewport tracking ----
   useEffect(() => {
@@ -627,6 +612,9 @@ export default function App() {
                 value={selected.sep}
                 options={SEP_MODES.map((m) => ({ value: m.id, label: m.name }))}
                 onChange={(v) => setLayer(selected.id, { sep: parseInt(v) })}
+                onPreview={(v) =>
+                  setLayerPreview(v === null ? null : { id: selected.id, patch: { sep: parseInt(v) } })
+                }
               />
               <Slider
                 label="INK DENSITY"
@@ -649,6 +637,9 @@ export default function App() {
                 value={selected.tex}
                 options={TEX_MODES.map((m) => ({ value: m.id, label: m.name }))}
                 onChange={(v) => setLayer(selected.id, { tex: parseInt(v) })}
+                onPreview={(v) =>
+                  setLayerPreview(v === null ? null : { id: selected.id, patch: { tex: parseInt(v) } })
+                }
               />
               {selected.tex !== 6 && (
                 <Slider

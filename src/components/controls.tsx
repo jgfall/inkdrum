@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 
 export function Section({
   num,
@@ -85,25 +85,92 @@ export function Select({
   value,
   options,
   onChange,
+  onPreview,
 }: {
   label: string
   value: number | string
   options: { value: number | string; label: string }[]
   onChange: (v: string) => void
+  onPreview?: (v: string | null) => void
 }) {
   const id = useId()
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const selected = options.find((option) => String(option.value) === String(value))
+
+  const close = useCallback(() => {
+    setOpen(false)
+    onPreview?.(null)
+  }, [onPreview])
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) close()
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') close()
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open, close])
+
   return (
-    <div className="ctl select-ctl">
-      <label htmlFor={id}>{label}</label>
-      <div className="select-wrap">
-        <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+    <div className="ctl select-ctl" ref={rootRef}>
+      <label id={`${id}-label`} htmlFor={id}>
+        {label}
+      </label>
+      <div className={`select-wrap ${open ? 'is-open' : ''}`}>
+        <button
+          id={id}
+          type="button"
+          className="select-trigger"
+          aria-haspopup="listbox"
+          aria-expanded={open}
+          aria-labelledby={`${id}-label ${id}`}
+          onClick={() => {
+            if (open) close()
+            else setOpen(true)
+          }}
+        >
+          <span>{selected?.label ?? '—'}</span>
+          <span className="select-arrow" aria-hidden="true">
+            ▾
+          </span>
+        </button>
+        {open && (
+          <div
+            className="select-flyout"
+            role="listbox"
+            aria-labelledby={`${id}-label`}
+            onPointerLeave={() => onPreview?.(null)}
+          >
           {options.map((o) => (
-            <option key={o.value} value={o.value}>
-              {o.label}
-            </option>
-          ))}
-        </select>
-        <span className="select-arrow">▾</span>
+              <button
+                type="button"
+                role="option"
+                aria-selected={String(o.value) === String(value)}
+                className={`select-option ${String(o.value) === String(value) ? 'is-selected' : ''}`}
+                key={o.value}
+                onPointerEnter={() => onPreview?.(String(o.value))}
+                onFocus={() => onPreview?.(String(o.value))}
+                onClick={() => {
+                  onChange(String(o.value))
+                  close()
+                }}
+              >
+                <span className="select-option-mark" aria-hidden="true">
+                  {String(o.value) === String(value) ? '✓' : ''}
+                </span>
+                <span>{o.label}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   )

@@ -111,7 +111,7 @@ export const PRESETS: Preset[] = [
         makeLayer('yellow', { sep: 3, tex: 3, scale: 3, angle: 0, density: 1.1, offX: 1.5, offY: 1 }),
         makeLayer('fluopink', { sep: 2, tex: 3, scale: 3, angle: 75, density: 1.0, offX: -2, offY: 1.5, rot: 0.15 }),
         makeLayer('blue', { sep: 1, tex: 3, scale: 3, angle: 15, density: 1.0, offX: 2, offY: -2, rot: -0.1 }),
-        makeLayer('black', { sep: 4, tex: 3, scale: 3, angle: 45, density: 0.95, offX: -1, offY: -1 }),
+        makeLayer('black', { sep: 4, tex: 3, scale: 3, angle: 45, density: 0.5, offX: -1, offY: -1 }),
       ],
     }),
   },
@@ -334,7 +334,7 @@ export function randomRun(): Partial<StudioState> {
 }
 
 export function defaultState(): StudioState {
-  const preset = PRESETS[0].build()
+  const preset = (PRESETS.find((recipe) => recipe.id === 'process') ?? PRESETS[0]).build()
   const base: StudioState = {
     layers: [],
     selectedId: null,
