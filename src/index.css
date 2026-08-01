@@ -110,32 +110,25 @@ button:disabled {
 
 .brand {
   display: flex;
-  align-items: baseline;
-  gap: 10px;
+  align-items: center;
+  gap: 12px;
   min-width: 0;
 }
-.brand-mark {
-  color: var(--riso-pink);
-  font-size: 18px;
-  align-self: center;
-  animation: drumspin 6s linear infinite;
-  display: inline-block;
-}
-@keyframes drumspin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 .brand h1 {
-  font-family: var(--font-disp);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  display: flex;
+  align-items: center;
+  margin: 0;
+  line-height: 0;
 }
-.brand-tm {
-  font-size: 9px;
-  vertical-align: super;
-  color: var(--riso-yellow);
+.brand-logo {
+  display: block;
+  height: 22px;
+  width: auto;
+  max-width: min(220px, 42vw);
+  object-fit: contain;
+  /* black wordmark → masthead cream */
+  filter: brightness(0) invert(1);
+  opacity: 0.92;
 }
 .brand-sub {
   font-size: 9px;

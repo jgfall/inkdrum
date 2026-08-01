@@ -14,6 +14,7 @@ import {
   type SepMode,
 } from './separations'
 import { makeZip, type ZipEntry } from './zip'
+import logo from './assets/logo.png'
 
 const PREVIEW_MAX = 2048
 const EXPORT_MAX = 4200
@@ -342,9 +343,8 @@ export default function App() {
 
       <header className="masthead">
         <div className="brand">
-          <span className="brand-mark">◉</span>
           <h1>
-            INKDRUM<span className="brand-tm">™</span>
+            <img className="brand-logo" src={logo} alt="HERCULES" />
           </h1>
           <span className="brand-sub">RISOGRAPH PRINT SHOP — EST. 2026</span>
         </div>
@@ -454,9 +454,9 @@ export default function App() {
           </Section>
 
           <footer className="rail-foot">
-            SOY INK · SHAKE WELL BEFORE USE
+            100 PERCENT SOY INK · SHAKE WELL BEFORE USE
             <br />
-            MISPRINTS ARE THE POINT ◉
+            MISPRINTS ARE PART OF THE FUN!
           </footer>
         </aside>
 
