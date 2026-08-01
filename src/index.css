@@ -110,32 +110,20 @@ button:disabled {
 
 .brand {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   min-width: 0;
 }
-.brand-mark {
-  color: var(--riso-pink);
-  font-size: 18px;
-  align-self: center;
-  animation: drumspin 6s linear infinite;
-  display: inline-block;
-}
-@keyframes drumspin {
-  to {
-    transform: rotate(360deg);
-  }
-}
 .brand h1 {
-  font-family: var(--font-disp);
-  font-size: 22px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
+  display: flex;
+  align-items: center;
+  line-height: 0;
 }
-.brand-tm {
-  font-size: 9px;
-  vertical-align: super;
-  color: var(--riso-yellow);
+.brand-logo {
+  display: block;
+  height: 28px;
+  width: auto;
+  mix-blend-mode: lighten;
 }
 .brand-sub {
   font-size: 9px;
@@ -252,6 +240,8 @@ button:disabled {
   box-shadow: var(--shadow);
 }
 .section-head {
+  width: 100%;
+  min-height: 40px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -262,6 +252,17 @@ button:disabled {
     transparent 0 6px,
     rgba(33, 31, 28, 0.04) 6px 12px
   );
+  text-align: left;
+}
+.section-head:hover {
+  background-color: rgba(255, 232, 0, 0.12);
+}
+.section-head:focus-visible {
+  outline: 2px solid var(--riso-pink);
+  outline-offset: -4px;
+}
+.panel-section.is-collapsed .section-head {
+  border-bottom: 0;
 }
 .section-num {
   font-size: 9px;
@@ -272,16 +273,29 @@ button:disabled {
   letter-spacing: 0.05em;
   box-shadow: 2px 2px 0 var(--ink);
 }
-.section-head h2 {
+.section-title {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.16em;
+}
+.section-chevron {
+  margin-left: auto;
+  font-size: 14px;
+  line-height: 1;
+  transform: rotate(0deg);
+  transition: transform 0.14s cubic-bezier(0.2, 0, 0, 1);
+}
+.panel-section.is-collapsed .section-chevron {
+  transform: rotate(-90deg);
 }
 .section-body {
   padding: 10px;
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.section-body[hidden] {
+  display: none;
 }
 
 /* ---------------- dropzone ---------------- */
@@ -458,6 +472,85 @@ button:disabled {
   font-size: 9px;
   color: var(--ink-soft);
 }
+.custom-recipes {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--ink-soft);
+}
+.custom-recipes-head {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+}
+.recipe-save {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+.recipe-save input {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 8px;
+  font: 700 9px/1.4 var(--font-mono);
+  letter-spacing: 0.08em;
+  color: var(--ink);
+  background: #fff;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius);
+}
+.recipe-save input:focus {
+  outline: 2px solid var(--riso-blue);
+  outline-offset: 1px;
+}
+.recipe-save input::placeholder {
+  color: var(--ink-soft);
+  opacity: 0.6;
+}
+.recipe-save .btn {
+  min-height: 40px;
+}
+.custom-recipe-list {
+  margin-top: 2px;
+}
+.custom-recipe {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 40px;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #fff;
+}
+.custom-recipe-main {
+  border: 0;
+  border-radius: 0;
+}
+.custom-recipe-main:hover {
+  transform: none;
+  box-shadow: inset -3px 0 0 var(--riso-blue);
+}
+.custom-recipe-delete {
+  min-width: 40px;
+  min-height: 40px;
+  border-left: 1.5px solid var(--ink);
+  color: var(--riso-red);
+  font-size: 17px;
+  transition:
+    color 0.1s ease,
+    background-color 0.1s ease;
+}
+.custom-recipe-delete:hover {
+  color: #fff;
+  background: var(--riso-red);
+}
+.custom-recipes-empty {
+  font-size: 8px;
+  line-height: 1.5;
+  letter-spacing: 0.08em;
+  color: var(--ink-soft);
+}
 
 .rail-foot {
   margin-top: auto;
@@ -467,6 +560,14 @@ button:disabled {
   color: var(--ink-soft);
   text-align: center;
   line-height: 1.8;
+}
+.rail-foot-link {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.rail-foot-link:hover {
+  color: var(--riso-pink);
 }
 
 /* ---------------- press bed (canvas) ---------------- */

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { RisoRenderer, pressLayers } from './gl/renderer'
 import { makeDemoImage } from './demoImage'
-import { INKS, PAPERS, PRESETS, defaultState, inkById, paperHex } from './inks'
-import { MAX_LAYERS, SEP_MODES, TEX_MODES, makeLayer, type InkLayer, type StudioState } from './types'
+import { INKS, PAPERS, PRESETS, defaultState, inkById, paperHex, randomRun } from './inks'
+import { MAX_LAYERS, SEP_MODES, TEX_MODES, makeLayer, uid, type InkLayer, type StudioState } from './types'
 import { Section, Select, Slider } from './components/controls'
 import {
   addTrimMarks,
@@ -35,9 +35,21 @@ function downscale(src: CanvasImageSource, sw: number, sh: number, max: number):
 }
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a)
-const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.length)]
 
 const STORE_KEY = 'inkdrum-state-v1'
+const RECIPES_KEY = 'inkdrum-custom-recipes-v1'
+
+interface SavedRecipe {
+  id: string
+  name: string
+  state: StudioState
+}
+
+function mergeRecipe(state: StudioState, recipe: Partial<StudioState>): StudioState {
+  const merged = { ...state, ...recipe }
+  merged.selectedId = merged.layers[0]?.id ?? null
+  return merged
+}
 
 function restoreState(): StudioState {
   try {
@@ -52,8 +64,28 @@ function restoreState(): StudioState {
   return defaultState()
 }
 
+function restoreRecipes(): SavedRecipe[] {
+  try {
+    const raw = localStorage.getItem(RECIPES_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw) as SavedRecipe[]
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter(
+      (recipe) =>
+        typeof recipe?.id === 'string' &&
+        typeof recipe.name === 'string' &&
+        recipe.state &&
+        Array.isArray(recipe.state.layers),
+    )
+  } catch {
+    return []
+  }
+}
+
 export default function App() {
   const [state, setState] = useState<StudioState>(restoreState)
+  const [customRecipes, setCustomRecipes] = useState<SavedRecipe[]>(restoreRecipes)
+  const [recipeName, setRecipeName] = useState('')
   const [glError, setGlError] = useState<string | null>(null)
   const [imgName, setImgName] = useState('SAMPLE — SUNSET.TEST')
   const [imgDims, setImgDims] = useState({ w: 0, h: 0 })
@@ -105,6 +137,14 @@ export default function App() {
     return () => clearTimeout(t)
   }, [state])
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(RECIPES_KEY, JSON.stringify(customRecipes))
+    } catch {
+      // storage full/blocked — custom recipes remain available this session
+    }
+  }, [customRecipes])
+
   const loadFile = useCallback(
     async (file: File) => {
       if (!file.type.startsWith('image/')) return
@@ -112,6 +152,17 @@ export default function App() {
         const bmp = await createImageBitmap(file)
         loadSource(bmp, bmp.width, bmp.height)
         setImgName(file.name.toUpperCase())
+        const process = PRESETS.find((preset) => preset.id === 'process')
+        if (process) {
+          setState((state) =>
+            mergeRecipe(state, {
+              ...process.build(),
+              bright: 0,
+              contrast: 1,
+              sat: 1,
+            }),
+          )
+        }
         bmp.close()
       } catch {
         // unreadable file — ignore
@@ -204,44 +255,31 @@ export default function App() {
   const applyPreset = (id: string) => {
     const p = PRESETS.find((x) => x.id === id)
     if (!p) return
-    const patch = p.build()
-    setState((s) => {
-      const merged = { ...s, ...patch }
-      merged.selectedId = merged.layers[0]?.id ?? null
-      return merged
-    })
+    setState((s) => mergeRecipe(s, p.build()))
+  }
+
+  const saveCustomRecipe = () => {
+    const fallbackName = `CUSTOM ${String(customRecipes.length + 1).padStart(2, '0')}`
+    const name = recipeName.trim().toUpperCase() || fallbackName
+    const snapshot: StudioState = {
+      ...state,
+      layers: state.layers.map((layer) => ({ ...layer })),
+    }
+    setCustomRecipes((recipes) => [{ id: `R${Date.now().toString(36)}`, name, state: snapshot }, ...recipes])
+    setRecipeName('')
+  }
+
+  const applyCustomRecipe = (recipe: SavedRecipe) => {
+    const layers = recipe.state.layers.map((layer) => ({ ...layer, id: uid() }))
+    setState((s) => mergeRecipe(s, { ...recipe.state, layers }))
+  }
+
+  const removeCustomRecipe = (id: string) => {
+    setCustomRecipes((recipes) => recipes.filter((recipe) => recipe.id !== id))
   }
 
   const randomize = () => {
-    const n = Math.random() < 0.45 ? 2 : Math.random() < 0.8 ? 3 : 4
-    const shuffled = [...INKS].sort(() => Math.random() - 0.5)
-    const chosen = shuffled.slice(0, n)
-    const seps = [[0, 2], [0, 2, 10], [0, 1, 2, 3], [8, 9, 10], [0, 5, 7], [4, 2, 1]]
-    const sepSet = pick(seps.filter((x) => x.length <= n))
-    const texMode = pick([0, 0, 1, 2, 3, 3, 4, 5])
-    const layers = chosen.map((ink, i) =>
-      makeLayer(ink.id, {
-        sep: sepSet[i % sepSet.length],
-        tex: Math.random() < 0.7 ? texMode : pick([0, 1, 2, 3, 4, 5, 6]),
-        scale: rand(2.5, 9),
-        angle: [15, 75, 0, 45][i % 4] + rand(-4, 4),
-        density: rand(0.85, 1.4),
-        contrast: rand(0.95, 1.35),
-        offX: rand(-4, 4),
-        offY: rand(-4, 4),
-        rot: rand(-0.4, 0.4),
-      }),
-    )
-    setState((s) => ({
-      ...s,
-      layers,
-      selectedId: layers[0].id,
-      paperId: pick(PAPERS.filter((p) => p.id !== 'custom')).id,
-      paperTex: rand(0.2, 0.7),
-      bleed: rand(0.2, 0.6),
-      roller: rand(0.1, 0.4),
-      grain: rand(0.1, 0.4),
-    }))
+    setState((s) => mergeRecipe(s, randomRun()))
   }
 
   const shake = (id: string) =>
@@ -342,11 +380,10 @@ export default function App() {
 
       <header className="masthead">
         <div className="brand">
-          <span className="brand-mark">◉</span>
           <h1>
-            INKDRUM<span className="brand-tm">™</span>
+            <img className="brand-logo" src="/logo.png" alt="inkdrum" width={160} height={35} />
           </h1>
-          <span className="brand-sub">RISOGRAPH PRINT SHOP — EST. 2026</span>
+          <span className="brand-sub">RISOGRAPHISH PRINT SHOP</span>
         </div>
         <div className="masthead-actions">
           <span className="job-ticket">{jobTicket}</span>
@@ -442,7 +479,7 @@ export default function App() {
             </button>
           </Section>
 
-          <Section num="03" title="HOUSE RECIPES" accent="var(--riso-blue)">
+          <Section num="03" title="HOUSE RECIPES" accent="var(--riso-blue)" defaultOpen={false}>
             <div className="preset-list">
               {PRESETS.map((p) => (
                 <button key={p.id} className="preset" onClick={() => applyPreset(p.id)}>
@@ -451,12 +488,77 @@ export default function App() {
                 </button>
               ))}
             </div>
+            <div className="custom-recipes">
+              <div className="custom-recipes-head">CUSTOM RECIPES</div>
+              <form
+                className="recipe-save"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  saveCustomRecipe()
+                }}
+              >
+                <input
+                  type="text"
+                  value={recipeName}
+                  maxLength={28}
+                  placeholder={`CUSTOM ${String(customRecipes.length + 1).padStart(2, '0')}`}
+                  aria-label="Custom recipe name"
+                  onChange={(event) => setRecipeName(event.target.value)}
+                />
+                <button className="btn btn-mini btn-yellow" type="submit" disabled={state.layers.length === 0}>
+                  SAVE
+                </button>
+              </form>
+              {customRecipes.length > 0 ? (
+                <div className="preset-list custom-recipe-list">
+                  {customRecipes.map((recipe) => (
+                    <div className="custom-recipe" key={recipe.id}>
+                      <button className="preset custom-recipe-main" onClick={() => applyCustomRecipe(recipe)}>
+                        <span className="preset-name">{recipe.name}</span>
+                        <span className="preset-desc">
+                          {recipe.state.layers.length} DRUM{recipe.state.layers.length === 1 ? '' : 'S'} ·{' '}
+                          {PAPERS.find((paper) => paper.id === recipe.state.paperId)?.name ?? 'CUSTOM STOCK'}
+                        </span>
+                      </button>
+                      <button
+                        className="custom-recipe-delete"
+                        title={`Delete ${recipe.name}`}
+                        aria-label={`Delete ${recipe.name}`}
+                        onClick={() => removeCustomRecipe(recipe.id)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="custom-recipes-empty">SAVE THE CURRENT PRESS SETUP FOR LATER.</p>
+              )}
+            </div>
           </Section>
 
           <footer className="rail-foot">
-            SOY INK · SHAKE WELL BEFORE USE
+            100% ORGANIC SOY INK · SHAKE WELL
             <br />
-            MISPRINTS ARE THE POINT ◉
+            MISPRINTS ARE PART OF THE FUN!
+            <br />
+            <a
+              className="rail-foot-link"
+              href="https://x.com/jacksonfall"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              MADE BY JACKSON GREATHOUSE FALL
+            </a>
+            <br />
+            <a
+              className="rail-foot-link"
+              href="https://buymeacoffee.com/jacksonfall"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              BUY ME A COFFEE
+            </a>
           </footer>
         </aside>
 
@@ -555,7 +657,7 @@ export default function App() {
                   min={1.5}
                   max={20}
                   step={0.1}
-                  fmt={(v) => `${v.toFixed(1)}PX`}
+                  fmt={(v) => v.toFixed(1)}
                   onChange={(v) => setLayer(selected.id, { scale: v })}
                 />
               )}
@@ -617,7 +719,7 @@ export default function App() {
             </Section>
           )}
 
-          <Section num="05" title="PAPER STOCK" accent="var(--riso-teal)">
+          <Section num="05" title="PAPER STOCK" accent="var(--riso-teal)" defaultOpen={false}>
             <div className="paper-grid">
               {PAPERS.filter((p) => p.id !== 'custom').map((p) => (
                 <button
@@ -649,7 +751,7 @@ export default function App() {
             />
           </Section>
 
-          <Section num="06" title="PRESS CONDITION" accent="var(--riso-orange)">
+          <Section num="06" title="PRESS CONDITION" accent="var(--riso-orange)" defaultOpen={false}>
             <Slider
               label="INK SPREAD"
               value={state.bleed}
@@ -676,7 +778,7 @@ export default function App() {
             />
           </Section>
 
-          <Section num="07" title="ORIGINAL ADJUST" accent="var(--riso-purple)">
+          <Section num="07" title="ORIGINAL ADJUST" accent="var(--riso-purple)" defaultOpen={false}>
             <Slider
               label="BRIGHTNESS"
               value={state.bright}
@@ -689,7 +791,7 @@ export default function App() {
             <Slider label="SATURATION" value={state.sat} min={0} max={2} onChange={(v) => set({ sat: v })} />
           </Section>
 
-          <Section num="08" title="PRINT + SHIP" accent="var(--riso-green)">
+          <Section num="08" title="PRINT + SHIP" accent="var(--riso-green)" defaultOpen={false}>
             <div className="export-row">
               <button className="btn btn-block btn-pink" disabled={!!busy} onClick={() => exportPng(1)}>
                 {busy ?? 'PNG · FULL SIZE'}

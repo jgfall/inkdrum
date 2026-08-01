@@ -169,7 +169,12 @@ void main(){
     float band = fbm(vec2(uv.y * 2.2, uv.x * 0.9) + u_seed[i]);
     cov *= 1.0 - u_roller * 0.55 * band;
 
-    float a = screenInk(cov, uv * u_imgRes, u_tex[i], u_scale[i], u_angle[i], u_seed[i]);
+    // Treat screen scale as a visual size rather than a raw source-pixel size.
+    // This keeps grain and dots proportionate on typical uploads and makes a
+    // high-resolution export match the preview instead of becoming finer.
+    float resolutionScale = max(u_imgRes.x, u_imgRes.y) / 1600.0;
+    float visualScale = max(1.0, u_scale[i] * resolutionScale);
+    float a = screenInk(cov, uv * u_imgRes, u_tex[i], visualScale, u_angle[i], u_seed[i]);
 
     // paper tooth resists ink on the high fibers
     a *= 1.0 - u_paperTex * 0.3 * smoothstep(0.5, 0.9, fib);

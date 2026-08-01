@@ -35,7 +35,7 @@ export interface InkLayer {
   density: number // 0..2
   contrast: number // 0.2..2.5
   tex: number
-  scale: number // screen pitch / grain size, px
+  scale: number // visual screen/grain size, normalized to a 1600px source edge
   angle: number // degrees
   offX: number // registration offset, px
   offY: number
@@ -70,7 +70,7 @@ export function makeLayer(inkId: string, partial: Partial<InkLayer> = {}): InkLa
     density: 1,
     contrast: 1,
     tex: 0,
-    scale: 4,
+    scale: 2.5,
     angle: 45,
     offX: 0,
     offY: 0,

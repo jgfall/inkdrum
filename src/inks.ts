@@ -92,8 +92,8 @@ export const PRESETS: Preset[] = [
       roller: 0.2,
       grain: 0.25,
       layers: [
-        makeLayer('blue', { sep: 0, tex: 0, scale: 3.5, density: 1.05, contrast: 1.15, angle: 15, offX: 2, offY: -1.5, rot: 0.15 }),
-        makeLayer('fluopink', { sep: 2, tex: 0, scale: 3.5, density: 1.25, contrast: 1.1, angle: 75, offX: -2.5, offY: 2, rot: -0.2 }),
+        makeLayer('blue', { sep: 0, tex: 0, scale: 2.5, density: 1.05, contrast: 1.15, angle: 15, offX: 2, offY: -1.5, rot: 0.15 }),
+        makeLayer('fluopink', { sep: 2, tex: 0, scale: 2.5, density: 1.25, contrast: 1.1, angle: 75, offX: -2.5, offY: 2, rot: -0.2 }),
       ],
     }),
   },
@@ -108,10 +108,10 @@ export const PRESETS: Preset[] = [
       roller: 0.15,
       grain: 0.15,
       layers: [
-        makeLayer('yellow', { sep: 3, tex: 3, scale: 5, angle: 0, density: 1.1, offX: 1.5, offY: 1 }),
-        makeLayer('fluopink', { sep: 2, tex: 3, scale: 5, angle: 75, density: 1.0, offX: -2, offY: 1.5, rot: 0.15 }),
-        makeLayer('blue', { sep: 1, tex: 3, scale: 5, angle: 15, density: 1.0, offX: 2, offY: -2, rot: -0.1 }),
-        makeLayer('black', { sep: 4, tex: 3, scale: 5, angle: 45, density: 0.95, offX: -1, offY: -1 }),
+        makeLayer('yellow', { sep: 3, tex: 3, scale: 3, angle: 0, density: 1.1, offX: 1.5, offY: 1 }),
+        makeLayer('fluopink', { sep: 2, tex: 3, scale: 3, angle: 75, density: 1.0, offX: -2, offY: 1.5, rot: 0.15 }),
+        makeLayer('blue', { sep: 1, tex: 3, scale: 3, angle: 15, density: 1.0, offX: 2, offY: -2, rot: -0.1 }),
+        makeLayer('black', { sep: 4, tex: 3, scale: 3, angle: 45, density: 0.95, offX: -1, offY: -1 }),
       ],
     }),
   },
@@ -121,14 +121,14 @@ export const PRESETS: Preset[] = [
     desc: 'Fluo orange + purple + teal',
     build: () => ({
       paperId: 'white',
-      paperTex: 0.35,
-      bleed: 0.4,
-      roller: 0.25,
-      grain: 0.3,
+      paperTex: 0.3,
+      bleed: 0.3,
+      roller: 0.14,
+      grain: 0.18,
       layers: [
-        makeLayer('fluoorange', { sep: 10, tex: 1, scale: 6, density: 1.35, contrast: 1.2, angle: 30, offX: 3, offY: -2, rot: 0.25 }),
-        makeLayer('purple', { sep: 0, tex: 0, scale: 4, density: 1.1, contrast: 1.25, angle: 70, offX: -2, offY: 2 }),
-        makeLayer('teal', { sep: 9, tex: 1, scale: 5, density: 0.9, angle: 10, offX: 1, offY: 3, rot: -0.2 }),
+        makeLayer('fluoorange', { sep: 10, tex: 1, scale: 2.2, density: 1.15, contrast: 1.15, angle: 30, offX: 1.5, offY: -1, rot: 0.1 }),
+        makeLayer('teal', { sep: 7, tex: 3, scale: 2.8, density: 0.85, contrast: 1.15, angle: 15, offX: 0.5, offY: 1.5, rot: -0.08 }),
+        makeLayer('purple', { sep: 0, tex: 0, scale: 2, density: 1.05, contrast: 1.3, angle: 70, offX: -1, offY: 1 }),
       ],
     }),
   },
@@ -143,24 +143,44 @@ export const PRESETS: Preset[] = [
       roller: 0.3,
       grain: 0.35,
       layers: [
-        makeLayer('black', { sep: 0, tex: 3, scale: 9, angle: 45, density: 1.05, contrast: 1.2, offX: 1, offY: 1 }),
-        makeLayer('brightred', { sep: 5, tex: 3, scale: 9, angle: 75, density: 1.3, offX: -3, offY: 2, rot: 0.3 }),
+        makeLayer('black', { sep: 0, tex: 3, scale: 3.5, angle: 45, density: 1.05, contrast: 1.2, offX: 1, offY: 1 }),
+        makeLayer('brightred', { sep: 5, tex: 3, scale: 3.5, angle: 75, density: 1.3, offX: -3, offY: 2, rot: 0.3 }),
       ],
     }),
   },
   {
     id: 'forest',
     name: 'FIELD NOTES',
-    desc: 'Hunter green + gold on kraft',
+    desc: 'Hunter green + gold on natural',
     build: () => ({
-      paperId: 'kraft',
-      paperTex: 0.7,
-      bleed: 0.4,
-      roller: 0.3,
-      grain: 0.3,
+      paperId: 'natural',
+      paperTex: 0.35,
+      bleed: 0.25,
+      roller: 0.12,
+      grain: 0.16,
       layers: [
-        makeLayer('hunter', { sep: 0, tex: 2, scale: 5, density: 1.15, contrast: 1.2, angle: 45, offX: 2, offY: -1 }),
-        makeLayer('flatgold', { sep: 10, tex: 1, scale: 6, density: 1.4, angle: 15, offX: -2, offY: 2, rot: 0.25 }),
+        makeLayer('flatgold', {
+          sep: 10,
+          tex: 3,
+          scale: 2.6,
+          density: 1.1,
+          contrast: 1.15,
+          angle: 75,
+          offX: -1,
+          offY: 1,
+          rot: 0.08,
+        }),
+        makeLayer('hunter', {
+          sep: 0,
+          tex: 0,
+          scale: 2,
+          density: 1.15,
+          contrast: 1.3,
+          angle: 15,
+          offX: 1,
+          offY: -0.5,
+          rot: -0.06,
+        }),
       ],
     }),
   },
@@ -175,7 +195,7 @@ export const PRESETS: Preset[] = [
       roller: 0.2,
       grain: 0.2,
       layers: [
-        makeLayer('mediumblue', { sep: 0, tex: 5, scale: 4, density: 1.2, contrast: 1.35, angle: 45 }),
+        makeLayer('mediumblue', { sep: 0, tex: 5, scale: 2.5, density: 1.2, contrast: 1.35, angle: 45 }),
       ],
     }),
   },
@@ -191,11 +211,127 @@ export const PRESETS: Preset[] = [
       grain: 0.3,
       layers: [
         makeLayer('yellow', { sep: 10, tex: 6, density: 1.5, angle: 0 }),
-        makeLayer('brightred', { sep: 0, tex: 4, scale: 5, density: 1.1, contrast: 1.2, angle: 23, offX: -2.5, offY: 1.5, rot: 0.3 }),
+        makeLayer('brightred', { sep: 0, tex: 4, scale: 2.8, density: 1.1, contrast: 1.2, angle: 23, offX: -2.5, offY: 1.5, rot: 0.3 }),
+      ],
+    }),
+  },
+  {
+    id: 'nightmarket',
+    name: 'NIGHT MARKET',
+    desc: 'Midnight + fluo orange + aqua',
+    build: () => ({
+      paperId: 'white',
+      paperTex: 0.35,
+      bleed: 0.4,
+      roller: 0.2,
+      grain: 0.25,
+      layers: [
+        makeLayer('aqua', { sep: 10, tex: 1, scale: 2.2, density: 1.15, contrast: 1.1, angle: 10, offX: 2, offY: -1 }),
+        makeLayer('fluoorange', { sep: 2, tex: 0, scale: 2, density: 1.15, contrast: 1.15, angle: 75, offX: -2, offY: 2, rot: 0.18 }),
+        makeLayer('midnight', { sep: 0, tex: 3, scale: 2.8, density: 1.1, contrast: 1.2, angle: 45, offX: 0.5, offY: -1 }),
+      ],
+    }),
+  },
+  {
+    id: 'plumjam',
+    name: 'PLUM JAM',
+    desc: 'Purple + pink + sunflower',
+    build: () => ({
+      paperId: 'cream',
+      paperTex: 0.45,
+      bleed: 0.35,
+      roller: 0.2,
+      grain: 0.25,
+      layers: [
+        makeLayer('sunflower', { sep: 10, tex: 1, scale: 2.2, density: 1.3, contrast: 1.05, angle: 0, offX: 1, offY: 1 }),
+        makeLayer('fluopink', { sep: 2, tex: 0, scale: 2, density: 1.05, contrast: 1.1, angle: 75, offX: -2, offY: 1.5 }),
+        makeLayer('purple', { sep: 0, tex: 3, scale: 2.8, density: 1.05, contrast: 1.2, angle: 15, offX: 1.5, offY: -2, rot: -0.15 }),
+      ],
+    }),
+  },
+  {
+    id: 'seaglass',
+    name: 'SEA GLASS',
+    desc: 'Federal blue + mint duotone',
+    build: () => ({
+      paperId: 'natural',
+      paperTex: 0.5,
+      bleed: 0.35,
+      roller: 0.2,
+      grain: 0.2,
+      layers: [
+        makeLayer('mint', { sep: 10, tex: 1, scale: 2.2, density: 1.25, contrast: 1.05, angle: 75, offX: -1.5, offY: 1 }),
+        makeLayer('federal', { sep: 0, tex: 0, scale: 2, density: 1.15, contrast: 1.2, angle: 15, offX: 2, offY: -1.5, rot: 0.15 }),
+      ],
+    }),
+  },
+  {
+    id: 'tomatopress',
+    name: 'TOMATO PRESS',
+    desc: 'Scarlet + medium blue + yellow',
+    build: () => ({
+      paperId: 'white',
+      paperTex: 0.3,
+      bleed: 0.28,
+      roller: 0.14,
+      grain: 0.18,
+      layers: [
+        makeLayer('yellow', { sep: 10, tex: 6, density: 1.3, contrast: 1.05, angle: 0, offX: 1, offY: 1 }),
+        makeLayer('scarlet', { sep: 5, tex: 1, scale: 2.2, density: 1.05, contrast: 1.15, angle: 75, offX: -1, offY: 1 }),
+        makeLayer('mediumblue', { sep: 0, tex: 3, scale: 2.8, density: 1, contrast: 1.25, angle: 15, offX: 1, offY: -1, rot: -0.08 }),
+      ],
+    }),
+  },
+  {
+    id: 'orchard',
+    name: 'ORCHARD',
+    desc: 'Hunter green + paprika + gold',
+    build: () => ({
+      paperId: 'cream',
+      paperTex: 0.35,
+      bleed: 0.28,
+      roller: 0.14,
+      grain: 0.18,
+      layers: [
+        makeLayer('flatgold', { sep: 10, tex: 3, scale: 2.8, density: 1.1, contrast: 1.1, angle: 45, offX: 0.5, offY: 0.5 }),
+        makeLayer('paprika', { sep: 5, tex: 1, scale: 2.2, density: 1, contrast: 1.15, angle: 75, offX: -1, offY: 1 }),
+        makeLayer('hunter', { sep: 0, tex: 0, scale: 2, density: 1.1, contrast: 1.3, angle: 15, offX: 1, offY: -1, rot: 0.08 }),
       ],
     }),
   },
 ]
+
+const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value))
+const vary = (value: number, amount: number) => value + (Math.random() * 2 - 1) * amount
+
+/**
+ * A random run starts from a press-tested house recipe. Randomness is limited
+ * to registration, texture scale, and small density shifts so the palette,
+ * stock, separations, and tonal roles always remain intentional.
+ */
+export function randomRun(): Partial<StudioState> {
+  const recipe = PRESETS[Math.floor(Math.random() * PRESETS.length)].build()
+  const layers = (recipe.layers ?? []).map((layer) => ({
+    ...layer,
+    density: clamp(vary(layer.density, 0.08), 0.8, 1.5),
+    contrast: clamp(vary(layer.contrast, 0.06), 0.9, 1.4),
+    scale: clamp(vary(layer.scale, 0.25), 1.5, 5),
+    angle: layer.tex === 3 || layer.tex === 4 ? vary(layer.angle, 2) : layer.angle,
+    offX: vary(layer.offX, 1.25),
+    offY: vary(layer.offY, 1.25),
+    rot: clamp(vary(layer.rot, 0.12), -0.45, 0.45),
+    seed: Math.random() * 100,
+  }))
+
+  return {
+    ...recipe,
+    layers,
+    paperTex: clamp(vary(recipe.paperTex ?? 0.4, 0.05), 0.2, 0.75),
+    bleed: clamp(vary(recipe.bleed ?? 0.35, 0.05), 0.2, 0.6),
+    roller: clamp(vary(recipe.roller ?? 0.2, 0.05), 0.1, 0.4),
+    grain: clamp(vary(recipe.grain ?? 0.25, 0.05), 0.1, 0.4),
+  }
+}
 
 export function defaultState(): StudioState {
   const preset = PRESETS[0].build()

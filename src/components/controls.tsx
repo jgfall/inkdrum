@@ -1,27 +1,43 @@
-import { useId, type ReactNode } from 'react'
+import { useId, useState, type ReactNode } from 'react'
 
 export function Section({
   num,
   title,
   children,
   accent,
+  defaultOpen = true,
 }: {
   num?: string
   title: string
   children: ReactNode
   accent?: string
+  defaultOpen?: boolean
 }) {
+  const [open, setOpen] = useState(defaultOpen)
+  const bodyId = useId()
+
   return (
-    <section className="panel-section">
-      <header className="section-head">
+    <section className={`panel-section ${open ? 'is-open' : 'is-collapsed'}`}>
+      <button
+        type="button"
+        className="section-head"
+        aria-expanded={open}
+        aria-controls={bodyId}
+        onClick={() => setOpen((value) => !value)}
+      >
         {num && (
           <span className="section-num" style={accent ? { background: accent } : undefined}>
             {num}
           </span>
         )}
-        <h2>{title}</h2>
-      </header>
-      <div className="section-body">{children}</div>
+        <span className="section-title">{title}</span>
+        <span className="section-chevron" aria-hidden="true">
+          ▾
+        </span>
+      </button>
+      <div id={bodyId} className="section-body" hidden={!open}>
+        {children}
+      </div>
     </section>
   )
 }
