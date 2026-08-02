@@ -585,6 +585,12 @@ button:disabled {
   place-items: center;
   padding: 32px;
 }
+.pressbed.is-panning,
+.pressbed.is-panning .pressbed-scroll,
+.pressbed.is-panning .print {
+  cursor: grabbing;
+  user-select: none;
+}
 .print {
   position: relative;
   flex-shrink: 0;
@@ -595,26 +601,19 @@ button:disabled {
     6px 8px 0 rgba(33, 31, 28, 0.22),
     6px 8px 24px rgba(33, 31, 28, 0.18);
 }
-.print::before {
-  content: 'PROOF';
-  position: absolute;
-  top: -11px;
-  right: 14px;
-  z-index: 2;
-  font-size: 8px;
-  font-weight: 700;
-  letter-spacing: 0.22em;
-  color: var(--ink);
-  background: var(--riso-yellow);
-  border: 1.5px solid var(--ink);
-  padding: 2px 8px;
-  transform: rotate(2deg);
-  box-shadow: 2px 2px 0 var(--ink);
-}
 .print canvas {
   width: 100%;
   height: auto;
   display: block;
+}
+.print.can-register {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.print.is-registering,
+.print.is-panning {
+  cursor: grabbing;
 }
 
 .pressbed-hud {
@@ -624,6 +623,11 @@ button:disabled {
   transform: translateX(-50%);
   display: flex;
   align-items: center;
+  gap: 8px;
+}
+.hud-pill {
+  display: flex;
+  align-items: center;
   background: var(--ink);
   color: var(--paper);
   border-radius: 3px;
@@ -631,16 +635,27 @@ button:disabled {
   gap: 2px;
   box-shadow: 3px 3px 0 rgba(33, 31, 28, 0.3);
 }
+/* one control height keeps both pills identical no matter what's inside them */
 .hud-btn,
 .hud-zoom {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
   color: var(--paper);
   font-size: 11px;
   font-weight: 700;
-  padding: 4px 9px;
+  padding: 0 9px;
   border-radius: 2px;
   letter-spacing: 0.08em;
 }
-.hud-btn:hover,
+.hud-btn {
+  gap: 5px;
+}
+.hud-btn svg {
+  display: block;
+}
+.hud-btn:hover:not(:disabled),
 .hud-zoom:hover {
   background: rgba(242, 236, 221, 0.18);
 }
@@ -660,6 +675,73 @@ button:disabled {
 }
 .hud-wide {
   font-size: 9px;
+}
+
+.pressbed-help {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 4;
+}
+.help-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0;
+  color: var(--paper);
+  background: var(--ink);
+  border-radius: 3px;
+  box-shadow: 3px 3px 0 rgba(33, 31, 28, 0.3);
+}
+.help-btn:hover,
+.help-btn.is-active {
+  background: var(--riso-pink);
+}
+.help-pop {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  width: 248px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  color: var(--ink);
+  background: var(--panel);
+  border: 2px solid var(--ink);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+}
+.help-head {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+}
+.help-lede {
+  font-size: 8px;
+  line-height: 1.5;
+  letter-spacing: 0.1em;
+  border-left: 2px solid var(--riso-pink);
+  padding-left: 7px;
+}
+.help-keys {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 4px 10px;
+  font-size: 8px;
+  letter-spacing: 0.08em;
+  color: var(--ink-soft);
+}
+.help-keys dt {
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.help-keys dd {
+  text-align: right;
 }
 
 /* ---------------- controls ---------------- */
@@ -828,7 +910,7 @@ input[type='range']::-moz-range-thumb {
 }
 .swatch:hover {
   transform: scale(1.18) rotate(-4deg);
-  z-index: 2;
+  z-index: 3;
   box-shadow: 2px 2px 0 var(--ink);
 }
 .swatch.is-active {
@@ -836,6 +918,35 @@ input[type='range']::-moz-range-thumb {
   outline-offset: 1.5px;
   transform: scale(1.1);
   z-index: 1;
+}
+/* name tip — waits half a second so a skim across the grid stays quiet */
+.swatch::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 7px);
+  z-index: 4;
+  padding: 3px 7px;
+  white-space: nowrap;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--paper);
+  background: var(--ink);
+  border-radius: 2px;
+  box-shadow: 2px 2px 0 rgba(33, 31, 28, 0.3);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(-50%) translateY(3px);
+  transition:
+    opacity 0.12s ease,
+    transform 0.12s ease;
+}
+.swatch:hover::after,
+.swatch:focus-visible::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+  transition-delay: 0.5s;
 }
 
 .ink-readout {
@@ -853,24 +964,168 @@ input[type='range']::-moz-range-thumb {
   color: var(--ink-soft);
 }
 
-/* ---------------- registration block ---------------- */
+/* ---------------- registration ---------------- */
 
-.reg-block {
-  border: 1.5px dashed var(--ink-soft);
-  border-radius: var(--radius);
-  padding: 8px;
+/* pinned to the press bed so zoom / scroll never hide it */
+.reg-live {
+  position: absolute;
+  top: 14px;
+  left: 14px;
+  z-index: 4;
   display: flex;
-  flex-direction: column;
-  gap: 8px;
-  background: rgba(255, 255, 255, 0.35);
-}
-.reg-head {
-  display: flex;
-  justify-content: space-between;
   align-items: center;
+  gap: 6px;
+  line-height: 1;
   font-size: 9px;
   font-weight: 700;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.12em;
+  color: var(--paper);
+  background: var(--ink);
+  padding: 5px 8px;
+  border-radius: 3px;
+  box-shadow: 2px 2px 0 rgba(33, 31, 28, 0.3);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-4px);
+  transition:
+    opacity 0.28s ease,
+    transform 0.28s cubic-bezier(0.2, 0.9, 0.2, 1);
+}
+.reg-live.is-flash,
+.reg-live.is-live {
+  opacity: 1;
+  transform: translateY(0);
+}
+.reg-live.is-live {
+  transition-duration: 0.1s;
+}
+.reg-live-val {
+  padding-left: 7px;
+  margin-left: 1px;
+  border-left: 1px solid rgba(242, 236, 221, 0.3);
+  color: var(--riso-yellow);
+}
+.reg-live-chip {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid rgba(242, 236, 221, 0.7);
+  flex-shrink: 0;
+}
+
+/* crosshairs that flash as the plates lock back together */
+.reg-marks {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  pointer-events: none;
+  animation: reg-flash 0.55s ease-out both;
+}
+.reg-marks i {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+}
+.reg-marks i::before,
+.reg-marks i::after {
+  content: '';
+  position: absolute;
+  background: var(--riso-pink);
+}
+.reg-marks i::before {
+  top: 0;
+  left: 50%;
+  width: 1.5px;
+  height: 100%;
+  transform: translateX(-50%);
+}
+.reg-marks i::after {
+  top: 50%;
+  left: 0;
+  height: 1.5px;
+  width: 100%;
+  transform: translateY(-50%);
+}
+.reg-marks i:nth-child(1) {
+  top: 10px;
+  left: 10px;
+}
+.reg-marks i:nth-child(2) {
+  top: 10px;
+  right: 10px;
+}
+.reg-marks i:nth-child(3) {
+  bottom: 10px;
+  left: 10px;
+}
+.reg-marks i:nth-child(4) {
+  bottom: 10px;
+  right: 10px;
+}
+
+@keyframes reg-flash {
+  0% {
+    opacity: 0;
+    transform: scale(1.08);
+  }
+  22% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+/* the sheet itself, jolted out of register and snapped back */
+@keyframes paper-shake {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  12% {
+    transform: translate3d(-7px, 3px, 0) rotate(-0.7deg);
+  }
+  25% {
+    transform: translate3d(6px, -4px, 0) rotate(0.55deg);
+  }
+  38% {
+    transform: translate3d(-5px, -2px, 0) rotate(-0.4deg);
+  }
+  52% {
+    transform: translate3d(4px, 3px, 0) rotate(0.3deg);
+  }
+  66% {
+    transform: translate3d(-3px, -1px, 0) rotate(-0.18deg);
+  }
+  80% {
+    transform: translate3d(2px, 1px, 0) rotate(0.1deg);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+}
+@keyframes paper-snap {
+  0% {
+    transform: scale(1);
+  }
+  26% {
+    transform: scale(1.012) rotate(0.12deg);
+  }
+  58% {
+    transform: scale(0.995) rotate(-0.04deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+.fx-shake-a,
+.fx-shake-b {
+  animation: paper-shake 0.55s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+.fx-align-a,
+.fx-align-b {
+  animation: paper-snap 0.6s cubic-bezier(0.2, 0.9, 0.2, 1) both;
 }
 
 /* ---------------- paper chips ---------------- */
@@ -1067,5 +1322,20 @@ input[type='range']::-moz-range-thumb {
   }
   .job-ticket {
     display: none;
+  }
+  .pressbed-hud {
+    flex-wrap: wrap;
+    justify-content: center;
+    max-width: calc(100% - 24px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fx-shake-a,
+  .fx-shake-b,
+  .fx-align-a,
+  .fx-align-b,
+  .reg-marks {
+    animation-duration: 0.01ms;
   }
 }

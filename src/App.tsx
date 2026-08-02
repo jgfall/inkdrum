@@ -35,6 +35,20 @@ function downscale(src: CanvasImageSource, sw: number, sh: number, max: number):
 }
 
 const rand = (a: number, b: number) => a + Math.random() * (b - a)
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v))
+const round = (v: number, digits: number) => {
+  const f = 10 ** digits
+  return Math.round(v * f) / f
+}
+
+const REG_LIMIT = 20
+const SKEW_LIMIT = 2
+const DRAG_SLOP = 4
+const NUDGE_STEP = 0.5
+/** Plates catch on true registration so a drag can find it exactly. */
+const magnet = (v: number, pull: number) => (Math.abs(v) < pull ? 0 : v)
+const toStep = (v: number) => Math.round(v / NUDGE_STEP) * NUDGE_STEP
+const signed = (v: number, digits = 1) => `${v > 0 ? '+' : ''}${v.toFixed(digits)}`
 
 const RECIPES_KEY = 'inkdrum-custom-recipes-v1'
 
@@ -42,6 +56,28 @@ interface SavedRecipe {
   id: string
   name: string
   state: StudioState
+}
+
+type RegDragMode = 'slide' | 'twist'
+
+interface RegDrag {
+  id: string
+  mode: RegDragMode
+  /** False until the press travels far enough to count as a drag, not a click. */
+  moved: boolean
+  /** Pointer origin and the plate's registration when the grab started. */
+  x: number
+  y: number
+  offX: number
+  offY: number
+  rot: number
+}
+
+interface PanDrag {
+  x: number
+  y: number
+  scrollLeft: number
+  scrollTop: number
 }
 
 function mergeRecipe(state: StudioState, recipe: Partial<StudioState>): StudioState {
@@ -68,6 +104,34 @@ function restoreRecipes(): SavedRecipe[] {
   }
 }
 
+/** Two plates landing out of true — what shaking the press does to them. */
+function ShakeIcon() {
+  return (
+    <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" aria-hidden="true">
+      <rect
+        x="1.6"
+        y="1.6"
+        width="7.2"
+        height="7.2"
+        strokeWidth="1.4"
+        opacity="0.5"
+        transform="rotate(-8 5.2 5.2)"
+      />
+      <rect x="5.2" y="5.2" width="7.2" height="7.2" strokeWidth="1.4" />
+    </svg>
+  )
+}
+
+/** The printer's registration target the plates line up on. */
+function AlignIcon() {
+  return (
+    <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" aria-hidden="true">
+      <circle cx="7" cy="7" r="3.3" strokeWidth="1.4" />
+      <path d="M7 0.7V3.7M7 10.3v3M0.7 7h3M10.3 7h3" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  )
+}
+
 export default function App() {
   const [state, setState] = useState<StudioState>(defaultState)
   const [customRecipes, setCustomRecipes] = useState<SavedRecipe[]>(restoreRecipes)
@@ -79,12 +143,22 @@ export default function App() {
   const [busy, setBusy] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const [layerPreview, setLayerPreview] = useState<{ id: string; patch: Partial<InkLayer> } | null>(null)
+  const [fx, setFx] = useState<{ kind: 'shake' | 'align'; n: number } | null>(null)
+  const [dragMode, setDragMode] = useState<RegDragMode | null>(null)
+  const [panning, setPanning] = useState(false)
+  const [plateFlash, setPlateFlash] = useState(false)
+  const [helpOpen, setHelpOpen] = useState(false)
 
   const rendererRef = useRef<RisoRenderer | null>(null)
   const previewRef = useRef<HTMLCanvasElement | null>(null) // downscaled source
   const fullRef = useRef<HTMLCanvasElement | null>(null) // full-res source
   const viewportRef = useRef<HTMLDivElement | null>(null)
+  const scrollRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const dragRef = useRef<RegDrag | null>(null)
+  const panRef = useRef<PanDrag | null>(null)
+  const helpRef = useRef<HTMLDivElement | null>(null)
+  const flashTimer = useRef(0)
   const [viewport, setViewport] = useState({ w: 800, h: 600 })
 
   const loadSource = useCallback((src: CanvasImageSource, w: number, h: number) => {
@@ -179,6 +253,23 @@ export default function App() {
     return () => ro.disconnect()
   }, [])
 
+  // ---- help panel dismissal ----
+  useEffect(() => {
+    if (!helpOpen) return
+    const onPointerDown = (e: PointerEvent) => {
+      if (!helpRef.current?.contains(e.target as Node)) setHelpOpen(false)
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setHelpOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [helpOpen])
+
   // ---- paste to load ----
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
@@ -267,13 +358,188 @@ export default function App() {
     setState((s) => mergeRecipe(s, randomRun()))
   }
 
-  const shake = (id: string) =>
-    setLayer(id, {
-      offX: rand(-5, 5),
-      offY: rand(-5, 5),
-      rot: rand(-0.6, 0.6),
-      seed: Math.random() * 100,
+  /** Replays the paper animation even when the same jolt fires twice in a row. */
+  const jolt = (kind: 'shake' | 'align') => setFx((f) => ({ kind, n: (f?.n ?? 0) + 1 }))
+
+  const shakeAll = () => {
+    setState((s) => ({
+      ...s,
+      layers: s.layers.map((l) => ({
+        ...l,
+        offX: rand(-5, 5),
+        offY: rand(-5, 5),
+        rot: rand(-0.6, 0.6),
+        seed: Math.random() * 100,
+      })),
+    }))
+    jolt('shake')
+  }
+
+  const alignAll = () => {
+    setState((s) => ({ ...s, layers: s.layers.map((l) => ({ ...l, offX: 0, offY: 0, rot: 0 })) }))
+    jolt('align')
+  }
+
+  const misregistered = state.layers.some((l) => l.offX !== 0 || l.offY !== 0 || l.rot !== 0)
+  const plateOffTrue = !!selected && (!!selected.offX || !!selected.offY || !!selected.rot)
+
+  /** Names the live plate on the sheet for a beat, then gets out of the way. */
+  const flashPlate = useCallback(() => {
+    setPlateFlash(true)
+    window.clearTimeout(flashTimer.current)
+    flashTimer.current = window.setTimeout(() => setPlateFlash(false), 1300)
+  }, [])
+
+  useEffect(() => {
+    if (state.selectedId) flashPlate()
+  }, [state.selectedId, flashPlate])
+
+  useEffect(() => () => window.clearTimeout(flashTimer.current), [])
+
+  const cycleDrum = (dir: 1 | -1) =>
+    setState((s) => {
+      if (!s.layers.length) return s
+      const i = s.layers.findIndex((l) => l.id === s.selectedId)
+      if (i < 0) return { ...s, selectedId: s.layers[0].id }
+      return { ...s, selectedId: s.layers[(i + dir + s.layers.length) % s.layers.length].id }
     })
+
+  // ---- ⌘/ctrl-drag pans the bed; plain drag registers the selected plate ----
+  const startPan = (e: React.PointerEvent<HTMLElement>) => {
+    const sc = scrollRef.current
+    if (!sc || e.button !== 0) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    panRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      scrollLeft: sc.scrollLeft,
+      scrollTop: sc.scrollTop,
+    }
+    setPanning(true)
+  }
+
+  const movePan = (e: React.PointerEvent<HTMLElement>) => {
+    const p = panRef.current
+    const sc = scrollRef.current
+    if (!p || !sc) return
+    sc.scrollLeft = p.scrollLeft - (e.clientX - p.x)
+    sc.scrollTop = p.scrollTop - (e.clientY - p.y)
+  }
+
+  const endPan = () => {
+    if (!panRef.current) return
+    panRef.current = null
+    setPanning(false)
+  }
+
+  const startRegDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return
+    if (e.metaKey || e.ctrlKey) {
+      startPan(e)
+      return
+    }
+    if (!selected) return
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const mode = e.shiftKey ? 'twist' : 'slide'
+    dragRef.current = {
+      id: selected.id,
+      mode,
+      moved: false,
+      x: e.clientX,
+      y: e.clientY,
+      offX: selected.offX,
+      offY: selected.offY,
+      rot: selected.rot,
+    }
+    setDragMode(mode)
+  }
+
+  const moveRegDrag = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (panRef.current) {
+      movePan(e)
+      return
+    }
+    const d = dragRef.current
+    if (!d) return
+    let dx = e.clientX - d.x
+    let dy = e.clientY - d.y
+    if (!d.moved) {
+      // hold the plate still until the press clearly isn't a click, then take
+      // the crossing point as the new origin so the ink doesn't jump
+      if (Math.hypot(dx, dy) < DRAG_SLOP) return
+      d.moved = true
+      d.x = e.clientX
+      d.y = e.clientY
+      dx = 0
+      dy = 0
+    }
+    if (d.mode === 'twist') {
+      setLayer(d.id, {
+        rot: magnet(clamp(round(d.rot + dx * 0.01, 2), -SKEW_LIMIT, SKEW_LIMIT), 0.06),
+      })
+    } else {
+      setLayer(d.id, {
+        offX: magnet(clamp(round(d.offX + dx / scale, 1), -REG_LIMIT, REG_LIMIT), 0.7),
+        offY: magnet(clamp(round(d.offY + dy / scale, 1), -REG_LIMIT, REG_LIMIT), 0.7),
+      })
+    }
+  }
+
+  const endRegDrag = (e?: React.PointerEvent<HTMLDivElement>) => {
+    if (panRef.current) {
+      endPan()
+      return
+    }
+    const d = dragRef.current
+    if (!d) return
+    dragRef.current = null
+    setDragMode(null)
+    // a press that never travelled is a click: walk to the next drum
+    if (e && !d.moved) {
+      cycleDrum(e.shiftKey ? -1 : 1)
+      flashPlate()
+    }
+  }
+
+  // ---- arrow keys nudge the selected plate a half pixel at a time ----
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null
+      // leave the rails alone so arrows still scroll and drive their controls
+      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest('.rail'))) return
+      const nudge: Record<string, [number, number]> = {
+        ArrowLeft: [-1, 0],
+        ArrowRight: [1, 0],
+        ArrowUp: [0, -1],
+        ArrowDown: [0, 1],
+      }
+      const dir = nudge[e.key]
+      if (!dir) return
+      const step = e.shiftKey ? 4 * NUDGE_STEP : NUDGE_STEP
+      e.preventDefault()
+      setState((s) => {
+        const id = s.selectedId
+        if (!id) return s
+        // snap onto the nudge grid so repeated taps can land exactly on true
+        return {
+          ...s,
+          layers: s.layers.map((l) =>
+            l.id === id
+              ? {
+                  ...l,
+                  offX: clamp(toStep(l.offX + dir[0] * step), -REG_LIMIT, REG_LIMIT),
+                  offY: clamp(toStep(l.offY + dir[1] * step), -REG_LIMIT, REG_LIMIT),
+                }
+              : l,
+          ),
+        }
+      })
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   /** Swap in the full-res source, run `job`, then restore the preview. */
   const onPress = async (label: string, job: (r: RisoRenderer, full: HTMLCanvasElement) => Promise<void>) => {
@@ -548,41 +814,156 @@ export default function App() {
         </aside>
 
         {/* ---------------- CENTER ---------------- */}
-        <main className="pressbed" ref={viewportRef}>
-          <div className="pressbed-scroll">
+        <main className={`pressbed ${panning ? 'is-panning' : ''}`} ref={viewportRef}>
+          <div
+            className="pressbed-scroll"
+            ref={scrollRef}
+            onPointerDown={(e) => {
+              // empty bed (not the sheet) — ⌘/ctrl-drag still pans
+              if (e.target !== e.currentTarget) return
+              if (e.metaKey || e.ctrlKey) startPan(e)
+            }}
+            onPointerMove={movePan}
+            onPointerUp={endPan}
+            onPointerCancel={endPan}
+          >
             {glError ? (
               <div className="gl-error">{glError}</div>
             ) : (
-              <div className="print" style={{ width: displayW }}>
+              <div
+                className={[
+                  'print',
+                  selected ? 'can-register' : '',
+                  dragMode ? 'is-registering' : '',
+                  panning ? 'is-panning' : '',
+                  fx ? `fx-${fx.kind}-${fx.n % 2 ? 'a' : 'b'}` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+                style={{ width: displayW }}
+                onPointerDown={startRegDrag}
+                onPointerMove={moveRegDrag}
+                onPointerUp={endRegDrag}
+                onPointerCancel={() => endRegDrag()}
+                onAnimationEnd={(e) => {
+                  if (e.target === e.currentTarget) setFx(null)
+                }}
+              >
                 <canvas ref={canvasRef} />
+                {fx?.kind === 'align' && (
+                  <div className="reg-marks" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                    <i />
+                  </div>
+                )}
               </div>
             )}
           </div>
+
+          {/* pinned to the bed, not the sheet, so zoom and scroll can't hide it */}
+          {selected && (
+            <div className={`reg-live ${dragMode ? 'is-live' : plateFlash ? 'is-flash' : ''}`}>
+              <span className="reg-live-chip" style={{ background: inkById(selected.inkId).hex }} />
+              {inkById(selected.inkId).name} PLATE
+              {(dragMode || plateOffTrue) && (
+                <span className="reg-live-val">
+                  {dragMode === 'twist'
+                    ? `SKEW ${signed(selected.rot, 2)}°`
+                    : `X ${signed(selected.offX)} Y ${signed(selected.offY)}`}
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="pressbed-hud">
+            <div className="hud-pill">
+              <button
+                className="hud-btn"
+                onClick={() => setZoom(Math.max(0.1, (zoom === 'fit' ? fitScale : zoom) / 1.25))}
+              >
+                −
+              </button>
+              <button className="hud-zoom" onClick={() => setZoom('fit')} title="Fit to bed">
+                {zoomPct}%
+              </button>
+              <button
+                className="hud-btn"
+                onClick={() => setZoom(Math.min(4, (zoom === 'fit' ? fitScale : zoom) * 1.25))}
+              >
+                +
+              </button>
+              <span className="hud-sep" />
+              <button
+                className={`hud-btn hud-wide ${zoom === 'fit' ? 'is-active' : ''}`}
+                onClick={() => setZoom('fit')}
+              >
+                FIT
+              </button>
+              <button
+                className={`hud-btn hud-wide ${zoom === 1 ? 'is-active' : ''}`}
+                onClick={() => setZoom(1)}
+              >
+                1:1
+              </button>
+            </div>
+
+            <div className="hud-pill">
+              <button
+                className="hud-btn hud-wide"
+                disabled={!state.layers.length}
+                title="Knock every drum out of true, like a press that needs a whack"
+                onClick={shakeAll}
+              >
+                <ShakeIcon />
+                SHAKE
+              </button>
+              <button
+                className="hud-btn hud-wide"
+                disabled={!misregistered}
+                title="Bring every drum back onto the registration mark"
+                onClick={alignAll}
+              >
+                <AlignIcon />
+                ALIGN
+              </button>
+            </div>
+          </div>
+
+          <div className="pressbed-help" ref={helpRef}>
+            {helpOpen && (
+              <div className="help-pop">
+                <div className="help-head">REGISTRATION</div>
+                <p className="help-lede">
+                  EVERY DRUM PRINTS ITS OWN PASS. SHIFT ONE OFF TRUE AND ITS INK LANDS BESIDE THE
+                  REST — THAT'S THE RISO MISPRINT LOOK.
+                </p>
+                <dl className="help-keys">
+                  <dt>CLICK PROOF</dt>
+                  <dd>NEXT DRUM (SHIFT: BACK)</dd>
+                  <dt>DRAG PROOF</dt>
+                  <dd>SLIDE THIS PLATE</dd>
+                  <dt>SHIFT-DRAG</dt>
+                  <dd>SKEW THIS PLATE</dd>
+                  <dt>⌘-DRAG</dt>
+                  <dd>PAN THE BED</dd>
+                  <dt>ARROWS</dt>
+                  <dd>NUDGE ½PX (SHIFT: 2PX)</dd>
+                  <dt>NEAR TRUE</dt>
+                  <dd>THE PLATE SNAPS BACK</dd>
+                </dl>
+              </div>
+            )}
             <button
-              className="hud-btn"
-              onClick={() => setZoom(Math.max(0.1, (zoom === 'fit' ? fitScale : zoom) / 1.25))}
+              className={`help-btn ${helpOpen ? 'is-active' : ''}`}
+              aria-expanded={helpOpen}
+              aria-haspopup="dialog"
+              aria-label="How registration works"
+              title="How registration works"
+              onClick={() => setHelpOpen((open) => !open)}
             >
-              −
-            </button>
-            <button className="hud-zoom" onClick={() => setZoom('fit')} title="Fit to bed">
-              {zoomPct}%
-            </button>
-            <button
-              className="hud-btn"
-              onClick={() => setZoom(Math.min(4, (zoom === 'fit' ? fitScale : zoom) * 1.25))}
-            >
-              +
-            </button>
-            <span className="hud-sep" />
-            <button
-              className={`hud-btn hud-wide ${zoom === 'fit' ? 'is-active' : ''}`}
-              onClick={() => setZoom('fit')}
-            >
-              FIT
-            </button>
-            <button className={`hud-btn hud-wide ${zoom === 1 ? 'is-active' : ''}`} onClick={() => setZoom(1)}>
-              1:1
+              ?
             </button>
           </div>
         </main>
@@ -597,7 +978,8 @@ export default function App() {
                     key={ink.id}
                     className={`swatch ${ink.id === selected.inkId ? 'is-active' : ''}`}
                     style={{ background: ink.hex }}
-                    title={ink.name + (ink.fluoro ? ' (FLUORESCENT)' : '')}
+                    data-tip={ink.name + (ink.fluoro ? ' · FLUO' : '')}
+                    aria-label={ink.name + (ink.fluoro ? ' (fluorescent)' : '')}
                     onClick={() => setLayer(selected.id, { inkId: ink.id })}
                   />
                 ))}
@@ -663,42 +1045,6 @@ export default function App() {
                   onChange={(v) => setLayer(selected.id, { angle: v })}
                 />
               )}
-
-              <div className="reg-block">
-                <div className="reg-head">
-                  <span>REGISTRATION</span>
-                  <button className="btn btn-mini" onClick={() => shake(selected.id)}>
-                    ✷ SHAKE
-                  </button>
-                </div>
-                <Slider
-                  label="OFFSET X"
-                  value={selected.offX}
-                  min={-20}
-                  max={20}
-                  step={0.5}
-                  fmt={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}PX`}
-                  onChange={(v) => setLayer(selected.id, { offX: v })}
-                />
-                <Slider
-                  label="OFFSET Y"
-                  value={selected.offY}
-                  min={-20}
-                  max={20}
-                  step={0.5}
-                  fmt={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}PX`}
-                  onChange={(v) => setLayer(selected.id, { offY: v })}
-                />
-                <Slider
-                  label="SKEW"
-                  value={selected.rot}
-                  min={-2}
-                  max={2}
-                  step={0.05}
-                  fmt={(v) => `${v.toFixed(2)}°`}
-                  onChange={(v) => setLayer(selected.id, { rot: v })}
-                />
-              </div>
 
               <button className="btn btn-block btn-danger" onClick={() => removeLayer(selected.id)}>
                 ✕ EJECT DRUM

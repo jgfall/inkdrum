@@ -117,7 +117,9 @@ export class RisoRenderer {
         tex.push(l.tex)
         scale.push(l.scale)
         angle.push(l.angle * DEG)
-        off.push(l.offX, -l.offY) // y flipped: uv space is bottom-up
+        // Shifting the sample point moves the plate the opposite way, so negate
+        // to keep +offX/+offY meaning "the plate lands right/down" on screen.
+        off.push(-l.offX, l.offY)
         rot.push(l.rot * DEG)
         seed.push(l.seed)
       } else {
