@@ -45,10 +45,82 @@ const REG_LIMIT = 20
 const SKEW_LIMIT = 2
 const DRAG_SLOP = 4
 const NUDGE_STEP = 0.5
+/** Thumbnail edges for the ⌘Y light-table — bookends, hero drums, channel strip, wipe. */
+/** Compact reference thumbs (original / print) above the contribution grid. */
+const PLATES_REF = 180
+const PLATES_DRUM = 360
+const PLATES_CHANNEL = 140
+const PLATES_WIPE = 960
+const PLATES_ISO = 640
 /** Plates catch on true registration so a drag can find it exactly. */
 const magnet = (v: number, pull: number) => (Math.abs(v) < pull ? 0 : v)
 const toStep = (v: number) => Math.round(v / NUDGE_STEP) * NUDGE_STEP
 const signed = (v: number, digits = 1) => `${v > 0 ? '+' : ''}${v.toFixed(digits)}`
+
+/** Accent chips for the channel tiles on the plates board. */
+const CHANNEL_ACCENT: Record<number, string> = {
+  0: '#211f1c',
+  1: '#0078bf',
+  2: '#ff48b0',
+  3: '#ffe800',
+  4: '#211f1c',
+  5: '#f15060',
+  6: '#00a95c',
+  7: '#0078bf',
+  8: '#5c574d',
+  9: '#88898a',
+  10: '#c9c3b4',
+  11: '#ff6c2f',
+}
+
+
+function stampCanvas(src: HTMLCanvasElement, dest: HTMLCanvasElement | undefined) {
+  if (!dest) return
+  if (dest.width !== src.width || dest.height !== src.height) {
+    dest.width = src.width
+    dest.height = src.height
+  }
+  const ctx = dest.getContext('2d')
+  if (!ctx) return
+  ctx.clearRect(0, 0, dest.width, dest.height)
+  ctx.drawImage(src, 0, 0)
+}
+
+function drawSourceThumb(src: HTMLCanvasElement, dest: HTMLCanvasElement | undefined, max: number) {
+  if (!dest) return
+  const { w, h } = fitInto(src.width, src.height, max)
+  if (dest.width !== w || dest.height !== h) {
+    dest.width = w
+    dest.height = h
+  }
+  const ctx = dest.getContext('2d')
+  if (!ctx) return
+  ctx.clearRect(0, 0, w, h)
+  ctx.drawImage(src, 0, 0, w, h)
+}
+
+/** A one-drum probe so channel / muted-plate masters can be pulled without mutating the job. */
+function probeState(state: StudioState, layer: InkLayer): StudioState {
+  return { ...state, layers: [{ ...layer, enabled: true }], selectedId: layer.id }
+}
+
+function channelProbe(state: StudioState, sep: number): StudioState {
+  return probeState(state, {
+    id: `ch-${sep}`,
+    inkId: 'black',
+    enabled: true,
+    sep,
+    density: 1,
+    contrast: 1,
+    tex: 6,
+    scale: 2.5,
+    angle: 0,
+    offX: 0,
+    offY: 0,
+    rot: 0,
+    seed: 0,
+  })
+}
 
 const RECIPES_KEY = 'inkdrum-custom-recipes-v1'
 
@@ -78,6 +150,10 @@ interface PanDrag {
   y: number
   scrollLeft: number
   scrollTop: number
+  /** False until the press travels far enough to count as a pan, not a click. */
+  moved: boolean
+  /** When set, a no-travel release on the proof cycles the selected drum. */
+  cycleOnClick: boolean
 }
 
 function mergeRecipe(state: StudioState, recipe: Partial<StudioState>): StudioState {
@@ -132,6 +208,24 @@ function AlignIcon() {
   )
 }
 
+/** Drum visibility — open eye when printing, struck through when muted. */
+function EyeIcon({ open }: { open: boolean }) {
+  return (
+    <svg viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" aria-hidden="true">
+      <path
+        d="M1.4 7s2.1-3.6 5.6-3.6S12.6 7 12.6 7s-2.1 3.6-5.6 3.6S1.4 7 1.4 7z"
+        strokeWidth="1.4"
+        strokeLinejoin="round"
+      />
+      {open ? (
+        <circle cx="7" cy="7" r="1.7" strokeWidth="1.4" />
+      ) : (
+        <path d="M2.2 11.8L11.8 2.2" strokeWidth="1.4" strokeLinecap="round" />
+      )}
+    </svg>
+  )
+}
+
 export default function App() {
   const [state, setState] = useState<StudioState>(defaultState)
   const [customRecipes, setCustomRecipes] = useState<SavedRecipe[]>(restoreRecipes)
@@ -148,6 +242,16 @@ export default function App() {
   const [panning, setPanning] = useState(false)
   const [plateFlash, setPlateFlash] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
+  /** ⌘Y — light table: original, each drum’s channel→pass, and the composite. */
+  const [platesOpen, setPlatesOpen] = useState(false)
+  /** From the light table: wipe compare between original art and the print. */
+  const [wipeOpen, setWipeOpen] = useState(false)
+  /** 0 = all print, 1 = all original — fraction revealed from the left. */
+  const [wipe, setWipe] = useState(0.5)
+  /** From the light table: isolate one drum to tune its channel + pass. */
+  const [isolateId, setIsolateId] = useState<string | null>(null)
+  /** While isolated: snap to the composite print, then back to the channel. */
+  const [isoPeekPrint, setIsoPeekPrint] = useState(false)
 
   const rendererRef = useRef<RisoRenderer | null>(null)
   const previewRef = useRef<HTMLCanvasElement | null>(null) // downscaled source
@@ -158,8 +262,56 @@ export default function App() {
   const dragRef = useRef<RegDrag | null>(null)
   const panRef = useRef<PanDrag | null>(null)
   const helpRef = useRef<HTMLDivElement | null>(null)
+  const plateEls = useRef(new Map<string, HTMLCanvasElement>())
+  const wipeFrameRef = useRef<HTMLDivElement | null>(null)
+  const wipeDrag = useRef(false)
   const flashTimer = useRef(0)
   const [viewport, setViewport] = useState({ w: 800, h: 600 })
+
+  const closePlates = useCallback(() => {
+    setPlatesOpen(false)
+    setWipeOpen(false)
+    setWipe(0.5)
+    setIsolateId(null)
+    setIsoPeekPrint(false)
+  }, [])
+
+  const exitIsolate = useCallback(() => {
+    setIsolateId(null)
+    setIsoPeekPrint(false)
+  }, [])
+
+  const enterIsolate = useCallback((id: string) => {
+    setWipeOpen(false)
+    setWipe(0.5)
+    setIsoPeekPrint(false)
+    setIsolateId(id)
+    setState((s) => (s.selectedId === id ? s : { ...s, selectedId: id }))
+  }, [])
+
+  // if the isolated drum was ejected elsewhere, drop back to the light table
+  useEffect(() => {
+    if (isolateId && !state.layers.some((l) => l.id === isolateId)) {
+      setIsolateId(null)
+      setIsoPeekPrint(false)
+    }
+  }, [isolateId, state.layers])
+
+  const setWipeFromClientX = useCallback((clientX: number) => {
+    const frame = wipeFrameRef.current
+    if (!frame) return
+    const rect = frame.getBoundingClientRect()
+    if (rect.width <= 0) return
+    setWipe(clamp((clientX - rect.left) / rect.width, 0, 1))
+  }, [])
+
+  const bindPlate = useCallback(
+    (key: string) => (el: HTMLCanvasElement | null) => {
+      if (el) plateEls.current.set(key, el)
+      else plateEls.current.delete(key)
+    },
+    [],
+  )
 
   const loadSource = useCallback((src: CanvasImageSource, w: number, h: number) => {
     const full = downscale(src, w, h, EXPORT_MAX)
@@ -231,16 +383,73 @@ export default function App() {
   }, [state, layerPreview])
 
   // ---- render loop (rAF-throttled) ----
+  // GL canvas stays parked offscreen; we stamp into the proof sheet or plates board.
   const frameReq = useRef(0)
   useEffect(() => {
     cancelAnimationFrame(frameReq.current)
+    // Exports own the GL context while busy — don't fight them mid-pull.
+    if (busy) return
     frameReq.current = requestAnimationFrame(() => {
       const r = rendererRef.current
       const p = previewRef.current
-      if (r && p) r.render(renderState, p.width, p.height)
+      if (!r || !p) return
+
+      if (!platesOpen) {
+        r.render(renderState, p.width, p.height)
+        stampCanvas(r.canvas, plateEls.current.get('proof'))
+        return
+      }
+
+      if (wipeOpen) {
+        const wipeMax = Math.min(PLATES_WIPE, Math.max(420, viewport.w - 96))
+        drawSourceThumb(p, plateEls.current.get('wipe-original'), wipeMax)
+        const { w, h } = fitInto(p.width, p.height, wipeMax)
+        r.render(renderState, w, h)
+        stampCanvas(r.canvas, plateEls.current.get('wipe-print'))
+        return
+      }
+
+      if (isolateId) {
+        const layer = renderState.layers.find((l) => l.id === isolateId)
+        if (layer) {
+          if (isoPeekPrint) {
+            const peekMax = Math.min(PLATES_WIPE, Math.max(420, viewport.w - 96))
+            const { w, h } = fitInto(p.width, p.height, peekMax)
+            r.render(renderState, w, h)
+            stampCanvas(r.canvas, plateEls.current.get('iso-print'))
+          } else {
+            const isoMax = Math.min(PLATES_ISO, Math.max(320, Math.floor((viewport.w - 120) / 2)))
+            const { w, h } = fitInto(p.width, p.height, isoMax)
+            r.renderSeparation(channelProbe(renderState, layer.sep), 0, 'master', w, h)
+            stampCanvas(r.canvas, plateEls.current.get('iso-channel'))
+            r.renderSeparation(probeState(renderState, layer), 0, 'proof', w, h)
+            stampCanvas(r.canvas, plateEls.current.get('iso-pass'))
+          }
+        }
+        return
+      }
+
+      // Light table: compact original/print refs + contribution grid.
+      drawSourceThumb(p, plateEls.current.get('original'), PLATES_REF)
+
+      {
+        const { w, h } = fitInto(p.width, p.height, PLATES_REF)
+        r.render(renderState, w, h)
+        stampCanvas(r.canvas, plateEls.current.get('print'))
+      }
+
+      const drumSize = fitInto(p.width, p.height, PLATES_DRUM)
+      const chSize = fitInto(p.width, p.height, PLATES_CHANNEL)
+      for (const layer of renderState.layers) {
+        r.renderSeparation(channelProbe(renderState, layer.sep), 0, 'master', chSize.w, chSize.h)
+        stampCanvas(r.canvas, plateEls.current.get(`ch-${layer.id}`))
+
+        r.renderSeparation(probeState(renderState, layer), 0, 'proof', drumSize.w, drumSize.h)
+        stampCanvas(r.canvas, plateEls.current.get(`drum-${layer.id}`))
+      }
     })
     return () => cancelAnimationFrame(frameReq.current)
-  }, [renderState, imgDims])
+  }, [renderState, imgDims, platesOpen, wipeOpen, isolateId, isoPeekPrint, viewport.w, busy])
 
   // ---- viewport tracking ----
   useEffect(() => {
@@ -312,11 +521,21 @@ export default function App() {
     })
   }
 
-  const removeLayer = (id: string) =>
+  const removeLayer = (id: string) => {
+    if (isolateId === id) {
+      const i = state.layers.findIndex((l) => l.id === id)
+      const fallback = state.layers[i + 1] ?? state.layers[i - 1] ?? null
+      if (fallback) {
+        setIsolateId(fallback.id)
+      } else {
+        exitIsolate()
+      }
+    }
     setState((s) => {
       const layers = s.layers.filter((l) => l.id !== id)
       return { ...s, layers, selectedId: s.selectedId === id ? (layers[0]?.id ?? null) : s.selectedId }
     })
+  }
 
   const moveLayer = (id: string, dir: -1 | 1) =>
     setState((s) => {
@@ -404,8 +623,11 @@ export default function App() {
       return { ...s, selectedId: s.layers[(i + dir + s.layers.length) % s.layers.length].id }
     })
 
-  // ---- ⌘/ctrl-drag pans the bed; plain drag registers the selected plate ----
-  const startPan = (e: React.PointerEvent<HTMLElement>) => {
+  // ---- plain drag pans the bed; ⌘/ctrl-drag registers the selected plate ----
+  const startPan = (
+    e: React.PointerEvent<HTMLElement>,
+    opts: { cycleOnClick?: boolean } = {},
+  ) => {
     const sc = scrollRef.current
     if (!sc || e.button !== 0) return
     e.preventDefault()
@@ -415,6 +637,8 @@ export default function App() {
       y: e.clientY,
       scrollLeft: sc.scrollLeft,
       scrollTop: sc.scrollTop,
+      moved: false,
+      cycleOnClick: !!opts.cycleOnClick,
     }
     setPanning(true)
   }
@@ -423,37 +647,55 @@ export default function App() {
     const p = panRef.current
     const sc = scrollRef.current
     if (!p || !sc) return
+    const dx = e.clientX - p.x
+    const dy = e.clientY - p.y
+    if (!p.moved) {
+      if (Math.hypot(dx, dy) < DRAG_SLOP) return
+      p.moved = true
+      // re-anchor so the first real pan step doesn't jump by the slop distance
+      p.x = e.clientX
+      p.y = e.clientY
+      p.scrollLeft = sc.scrollLeft
+      p.scrollTop = sc.scrollTop
+      return
+    }
     sc.scrollLeft = p.scrollLeft - (e.clientX - p.x)
     sc.scrollTop = p.scrollTop - (e.clientY - p.y)
   }
 
-  const endPan = () => {
-    if (!panRef.current) return
+  const endPan = (e?: React.PointerEvent<HTMLElement>) => {
+    const p = panRef.current
+    if (!p) return
     panRef.current = null
     setPanning(false)
+    // a press that never travelled on the proof is a click: walk to the next drum
+    if (e && p.cycleOnClick && !p.moved) {
+      cycleDrum(e.shiftKey ? -1 : 1)
+      flashPlate()
+    }
   }
 
   const startRegDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return
-    if (e.metaKey || e.ctrlKey) {
-      startPan(e)
+    // ⌘/ctrl-drag slides (or skews) the plate; plain drag pans the bed
+    if ((e.metaKey || e.ctrlKey) && selected) {
+      e.preventDefault()
+      e.currentTarget.setPointerCapture(e.pointerId)
+      const mode = e.shiftKey ? 'twist' : 'slide'
+      dragRef.current = {
+        id: selected.id,
+        mode,
+        moved: false,
+        x: e.clientX,
+        y: e.clientY,
+        offX: selected.offX,
+        offY: selected.offY,
+        rot: selected.rot,
+      }
+      setDragMode(mode)
       return
     }
-    if (!selected) return
-    e.preventDefault()
-    e.currentTarget.setPointerCapture(e.pointerId)
-    const mode = e.shiftKey ? 'twist' : 'slide'
-    dragRef.current = {
-      id: selected.id,
-      mode,
-      moved: false,
-      x: e.clientX,
-      y: e.clientY,
-      offX: selected.offX,
-      offY: selected.offY,
-      rot: selected.rot,
-    }
-    setDragMode(mode)
+    startPan(e, { cycleOnClick: true })
   }
 
   const moveRegDrag = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -489,26 +731,73 @@ export default function App() {
 
   const endRegDrag = (e?: React.PointerEvent<HTMLDivElement>) => {
     if (panRef.current) {
-      endPan()
+      endPan(e)
       return
     }
     const d = dragRef.current
     if (!d) return
     dragRef.current = null
     setDragMode(null)
-    // a press that never travelled is a click: walk to the next drum
+    // ⌘-click with no travel still cycles drums
     if (e && !d.moved) {
       cycleDrum(e.shiftKey ? -1 : 1)
       flashPlate()
     }
   }
 
-  // ---- arrow keys nudge the selected plate a half pixel at a time ----
+  // ---- studio keys: ⌘Y plates board, arrows nudge the selected plate ----
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
+      const typing =
+        !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
+
+      // ⌘/Ctrl+Y — Figma-style alternate view, but for separations instead of outlines
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y' && !typing) {
+        e.preventDefault()
+        if (platesOpen) closePlates()
+        else setPlatesOpen(true)
+        return
+      }
+
+      if (e.key === 'Escape' && platesOpen) {
+        e.preventDefault()
+        if (wipeOpen) {
+          setWipeOpen(false)
+          setWipe(0.5)
+        } else if (isolateId && isoPeekPrint) {
+          setIsoPeekPrint(false)
+        } else if (isolateId) {
+          exitIsolate()
+        } else {
+          closePlates()
+        }
+        return
+      }
+
       // leave the rails alone so arrows still scroll and drive their controls
-      if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.closest('.rail'))) return
+      if (typing || (t && t.closest('.rail'))) return
+      if (platesOpen) {
+        // Space — snap between isolated channel and the composite print
+        if (isolateId && e.code === 'Space') {
+          e.preventDefault()
+          setIsoPeekPrint((peek) => !peek)
+          return
+        }
+        // in isolation, arrows step between drums on the light table
+        if (isolateId && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+          e.preventDefault()
+          const i = state.layers.findIndex((l) => l.id === isolateId)
+          if (i >= 0 && state.layers.length > 1) {
+            const next =
+              state.layers[(i + (e.key === 'ArrowRight' ? 1 : -1) + state.layers.length) % state.layers.length]
+            setIsoPeekPrint(false)
+            setIsolateId(next.id)
+            set({ selectedId: next.id })
+          }
+        }
+        return
+      }
       const nudge: Record<string, [number, number]> = {
         ArrowLeft: [-1, 0],
         ArrowRight: [1, 0],
@@ -539,7 +828,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [platesOpen, wipeOpen, isolateId, isoPeekPrint, closePlates, exitIsolate, state.layers])
 
   /** Swap in the full-res source, run `job`, then restore the preview. */
   const onPress = async (label: string, job: (r: RisoRenderer, full: HTMLCanvasElement) => Promise<void>) => {
@@ -555,6 +844,7 @@ export default function App() {
     } finally {
       r.setImage(preview)
       r.render(state, preview.width, preview.height)
+      stampCanvas(r.canvas, plateEls.current.get('proof'))
       setBusy(null)
     }
   }
@@ -605,6 +895,10 @@ export default function App() {
     () => `${inkCount} COLOR${inkCount === 1 ? '' : 'S'} / ${paperName}`,
     [inkCount, paperName],
   )
+  const isolateLayer = isolateId ? (state.layers.find((l) => l.id === isolateId) ?? null) : null
+  const isolateIndex = isolateLayer ? state.layers.findIndex((l) => l.id === isolateLayer.id) : -1
+  const isolateInk = isolateLayer ? inkById(isolateLayer.inkId) : null
+  const isolateSep = isolateLayer ? SEP_MODES[isolateLayer.sep] : null
 
   return (
     <div
@@ -710,11 +1004,20 @@ export default function App() {
                         ↓
                       </button>
                       <button
-                        title={l.enabled ? 'Mute drum' : 'Unmute drum'}
-                        className={l.enabled ? 'is-on' : ''}
+                        title={l.enabled ? 'Hide drum' : 'Show drum'}
+                        className={`drum-vis ${l.enabled ? 'is-on' : 'is-off'}`}
+                        aria-pressed={l.enabled}
                         onClick={() => setLayer(l.id, { enabled: !l.enabled })}
                       >
-                        {l.enabled ? '●' : '○'}
+                        <EyeIcon open={l.enabled} />
+                      </button>
+                      <button
+                        title={`Eject ${ink.name}`}
+                        className="drum-eject"
+                        aria-label={`Eject ${ink.name}`}
+                        onClick={() => removeLayer(l.id)}
+                      >
+                        ×
                       </button>
                     </div>
                   </li>
@@ -814,26 +1117,321 @@ export default function App() {
         </aside>
 
         {/* ---------------- CENTER ---------------- */}
-        <main className={`pressbed ${panning ? 'is-panning' : ''}`} ref={viewportRef}>
+        <main
+          className={`pressbed ${panning ? 'is-panning' : ''} ${platesOpen ? 'is-plates' : ''}`}
+          ref={viewportRef}
+        >
+          {/* Keep the GL canvas mounted (and hidden in plates mode) so the renderer stays warm. */}
+          <canvas ref={canvasRef} className={platesOpen ? 'gl-stage is-parked' : 'gl-stage'} />
+
           <div
             className="pressbed-scroll"
             ref={scrollRef}
             onPointerDown={(e) => {
-              // empty bed (not the sheet) — ⌘/ctrl-drag still pans
+              // empty bed (not the sheet) — drag pans the view
               if (e.target !== e.currentTarget) return
-              if (e.metaKey || e.ctrlKey) startPan(e)
+              startPan(e)
             }}
             onPointerMove={movePan}
-            onPointerUp={endPan}
-            onPointerCancel={endPan}
+            onPointerUp={(e) => endPan(e)}
+            onPointerCancel={() => endPan()}
           >
             {glError ? (
               <div className="gl-error">{glError}</div>
+            ) : platesOpen && isolateLayer && isolateInk ? (
+              <div
+                className={`plates-board is-isolate ${isoPeekPrint ? 'is-peek' : ''}`}
+                aria-label={
+                  isoPeekPrint
+                    ? 'Composite print peek'
+                    : `${isolateInk.name} channel isolation`
+                }
+                style={{ ['--isolate-ink' as string]: isolateInk.hex }}
+              >
+                <header className="plates-board-head">
+                  <div className="plates-board-title">
+                    <button type="button" className="plates-back" onClick={exitIsolate}>
+                      ← LIGHT TABLE
+                    </button>
+                    <span className="plate-tile-chip" style={{ background: isolateInk.hex }} />
+                    <span>
+                      {String(isolateIndex + 1).padStart(2, '0')} {isolateInk.name}
+                    </span>
+                    <span className="plates-board-meta">
+                      {isoPeekPrint
+                        ? 'COMPOSITE'
+                        : `${isolateSep?.name ?? '—'}${!isolateLayer.enabled ? ' · OFF' : ''}`}
+                    </span>
+                  </div>
+                  <div className="iso-nav">
+                    <button
+                      type="button"
+                      className={`btn btn-mini ${isoPeekPrint ? 'is-active' : ''}`}
+                      title="Snap to composite print (Space)"
+                      onClick={() => setIsoPeekPrint((peek) => !peek)}
+                    >
+                      {isoPeekPrint ? 'CHANNEL' : 'PRINT'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-mini"
+                      disabled={state.layers.length < 2 || isoPeekPrint}
+                      onClick={() => {
+                        const prev =
+                          state.layers[
+                            (isolateIndex - 1 + state.layers.length) % state.layers.length
+                          ]
+                        enterIsolate(prev.id)
+                      }}
+                    >
+                      ← PREV
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-mini"
+                      disabled={state.layers.length < 2 || isoPeekPrint}
+                      onClick={() => {
+                        const next = state.layers[(isolateIndex + 1) % state.layers.length]
+                        enterIsolate(next.id)
+                      }}
+                    >
+                      NEXT →
+                    </button>
+                  </div>
+                </header>
+
+                {isoPeekPrint ? (
+                  <div className="iso-peek">
+                    <div className="plate-tile is-print">
+                      <div className="plate-tile-frame">
+                        <canvas ref={bindPlate('iso-print')} />
+                      </div>
+                      <div className="plate-tile-meta">
+                        <span className="plate-tile-chip" style={{ background: 'var(--riso-pink)' }} />
+                        <span className="plate-tile-label">COMPOSITE</span>
+                        <span className="plate-tile-sub">SPACE / PRINT TO RETURN</span>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <>
+                    <div className="iso-previews">
+                      <div className="plate-tile is-channel">
+                        <div className="plate-tile-frame">
+                          <canvas ref={bindPlate('iso-channel')} />
+                        </div>
+                        <div className="plate-tile-meta">
+                          <span
+                            className="plate-tile-chip"
+                            style={{ background: CHANNEL_ACCENT[isolateLayer.sep] ?? '#211f1c' }}
+                          />
+                          <span className="plate-tile-label">{isolateSep?.short ?? '—'}</span>
+                          <span className="plate-tile-sub">CHANNEL PULL</span>
+                        </div>
+                      </div>
+                      <div className="plates-contrib-arrow iso-arrow" aria-hidden="true">
+                        →
+                      </div>
+                      <div className="plate-tile is-drum">
+                        <div className="plate-tile-frame">
+                          <canvas ref={bindPlate('iso-pass')} />
+                        </div>
+                        <div className="plate-tile-meta">
+                          <span className="plate-tile-chip" style={{ background: isolateInk.hex }} />
+                          <span className="plate-tile-label">PASS</span>
+                          <span className="plate-tile-sub">INK ON STOCK</span>
+                        </div>
+                      </div>
+                    </div>
+                    <p className="iso-hint">
+                      SPACE SNAPS TO THE COMPOSITE — AGAIN RETURNS HERE. TUNE IN THE RIGHT RAIL.
+                    </p>
+                  </>
+                )}
+              </div>
+            ) : platesOpen && wipeOpen ? (
+              <div className="plates-board is-wipe" aria-label="Original versus print wipe">
+                <header className="plates-board-head">
+                  <div className="plates-board-title">
+                    <button
+                      type="button"
+                      className="plates-back"
+                      onClick={() => {
+                        setWipeOpen(false)
+                        setWipe(0.5)
+                      }}
+                    >
+                      ← LIGHT TABLE
+                    </button>
+                    <span className="plates-board-meta">ORIGINAL ↔ PRINT</span>
+                  </div>
+                  <p className="plates-board-lede">DRAG THE HANDLE TO WIPE BETWEEN SOURCE AND RENDER.</p>
+                </header>
+
+                <div
+                  className="wipe-frame"
+                  ref={wipeFrameRef}
+                  style={{ ['--wipe' as string]: `${wipe * 100}%` }}
+                  onPointerDown={(e) => {
+                    if (e.button !== 0) return
+                    wipeDrag.current = true
+                    e.currentTarget.setPointerCapture(e.pointerId)
+                    setWipeFromClientX(e.clientX)
+                  }}
+                  onPointerMove={(e) => {
+                    if (!wipeDrag.current) return
+                    setWipeFromClientX(e.clientX)
+                  }}
+                  onPointerUp={() => {
+                    wipeDrag.current = false
+                  }}
+                  onPointerCancel={() => {
+                    wipeDrag.current = false
+                  }}
+                >
+                  <canvas ref={bindPlate('wipe-print')} className="wipe-layer wipe-print" />
+                  <canvas
+                    ref={bindPlate('wipe-original')}
+                    className="wipe-layer wipe-original"
+                    style={{ clipPath: `inset(0 ${((1 - wipe) * 100).toFixed(2)}% 0 0)` }}
+                  />
+                  <div className="wipe-handle" aria-hidden="true">
+                    <i />
+                  </div>
+                  <div className="wipe-tags" aria-hidden="true">
+                    <span>ORIGINAL</span>
+                    <span>PRINT</span>
+                  </div>
+                </div>
+
+                <label className="wipe-slider">
+                  <span className="wipe-slider-label">SPLIT</span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1000}
+                    value={Math.round(wipe * 1000)}
+                    aria-label="Wipe between original and print"
+                    onChange={(e) => setWipe(parseInt(e.target.value, 10) / 1000)}
+                  />
+                </label>
+              </div>
+            ) : platesOpen ? (
+              <div className="plates-board" aria-label="Separations light table">
+                <header className="plates-board-head">
+                  <div className="plates-board-title">
+                    <span>LIGHT TABLE</span>
+                    <span className="plates-board-meta">{jobTicket}</span>
+                  </div>
+                  <p className="plates-board-lede">CLICK A DRUM TO ISOLATE — SPACE SNAPS TO THE PRINT WHILE YOU WORK.</p>
+                </header>
+
+                <div className="plates-refs" aria-label="Reference sheets">
+                  <button
+                    type="button"
+                    className="plate-tile is-original is-ref"
+                    onClick={() => {
+                      setWipe(0.5)
+                      setWipeOpen(true)
+                    }}
+                    title="Wipe compare original vs print"
+                  >
+                    <div className="plate-tile-frame">
+                      <canvas ref={bindPlate('original')} />
+                    </div>
+                    <div className="plate-tile-meta">
+                      <span className="plate-tile-label">ORIGINAL</span>
+                      <span className="plate-tile-sub">WIPE COMPARE</span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    className="plate-tile is-print is-ref"
+                    onClick={closePlates}
+                    title="Open the live press proof"
+                  >
+                    <div className="plate-tile-frame">
+                      <canvas ref={bindPlate('print')} />
+                    </div>
+                    <div className="plate-tile-meta">
+                      <span className="plate-tile-chip" style={{ background: 'var(--riso-pink)' }} />
+                      <span className="plate-tile-label">PRINT</span>
+                      <span className="plate-tile-sub">OPEN PROOF</span>
+                    </div>
+                  </button>
+                </div>
+
+                <section className="plates-stage is-contributions">
+                  <div className="plates-stage-label">
+                    <span>CONTRIBUTIONS</span>
+                    <span className="plates-stage-meta">CHANNEL → INK PASS</span>
+                  </div>
+                  {state.layers.length > 0 ? (
+                    <div className="plates-contrib-grid">
+                      {state.layers.map((layer, i) => {
+                        const ink = inkById(layer.inkId)
+                        const sep = SEP_MODES[layer.sep]
+                        return (
+                          <button
+                            type="button"
+                            key={layer.id}
+                            className={`plates-contrib ${
+                              layer.id === state.selectedId ? 'is-selected' : ''
+                            } ${layer.enabled ? '' : 'is-muted'}`}
+                            onClick={() => enterIsolate(layer.id)}
+                            title={`Isolate ${ink.name} — pulls from ${sep?.name ?? '—'}`}
+                            style={{ ['--contrib-ink' as string]: ink.hex }}
+                          >
+                            <div className="plates-contrib-head">
+                              <span className="plate-tile-chip" style={{ background: ink.hex }} />
+                              <span className="plates-contrib-name">
+                                {String(i + 1).padStart(2, '0')} {ink.name}
+                                {!layer.enabled ? ' · OFF' : ''}
+                              </span>
+                              <span className="plates-contrib-action">ISOLATE</span>
+                            </div>
+                            <div className="plates-contrib-body">
+                              <div className="plate-tile is-channel">
+                                <div className="plate-tile-frame">
+                                  <canvas ref={bindPlate(`ch-${layer.id}`)} />
+                                </div>
+                                <div className="plate-tile-meta">
+                                  <span
+                                    className="plate-tile-chip"
+                                    style={{ background: CHANNEL_ACCENT[layer.sep] ?? '#211f1c' }}
+                                  />
+                                  <span className="plate-tile-label">{sep?.short ?? '—'}</span>
+                                  <span className="plate-tile-sub">PULLS</span>
+                                </div>
+                              </div>
+                              <div className="plates-contrib-arrow" aria-hidden="true">
+                                →
+                              </div>
+                              <div className="plate-tile is-drum">
+                                <div className="plate-tile-frame">
+                                  <canvas ref={bindPlate(`drum-${layer.id}`)} />
+                                </div>
+                                <div className="plate-tile-meta">
+                                  <span className="plate-tile-chip" style={{ background: ink.hex }} />
+                                  <span className="plate-tile-label">PASS</span>
+                                  <span className="plate-tile-sub">INK ON STOCK</span>
+                                </div>
+                              </div>
+                            </div>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  ) : (
+                    <p className="plates-empty">NO DRUMS LOADED.</p>
+                  )}
+                </section>
+              </div>
             ) : (
               <div
                 className={[
                   'print',
-                  selected ? 'can-register' : '',
+                  'can-pan',
                   dragMode ? 'is-registering' : '',
                   panning ? 'is-panning' : '',
                   fx ? `fx-${fx.kind}-${fx.n % 2 ? 'a' : 'b'}` : '',
@@ -849,7 +1447,7 @@ export default function App() {
                   if (e.target === e.currentTarget) setFx(null)
                 }}
               >
-                <canvas ref={canvasRef} />
+                <canvas ref={bindPlate('proof')} />
                 {fx?.kind === 'align' && (
                   <div className="reg-marks" aria-hidden="true">
                     <i />
@@ -863,7 +1461,7 @@ export default function App() {
           </div>
 
           {/* pinned to the bed, not the sheet, so zoom and scroll can't hide it */}
-          {selected && (
+          {!platesOpen && selected && (
             <div className={`reg-live ${dragMode ? 'is-live' : plateFlash ? 'is-flash' : ''}`}>
               <span className="reg-live-chip" style={{ background: inkById(selected.inkId).hex }} />
               {inkById(selected.inkId).name} PLATE
@@ -877,32 +1475,53 @@ export default function App() {
             </div>
           )}
 
+          {platesOpen && (
+            <div className="plates-banner" aria-hidden="true">
+              {wipeOpen
+                ? 'WIPE · ESC BACK · ⌘Y EXIT'
+                : isolateId
+                  ? isoPeekPrint
+                    ? 'PRINT PEEK · SPACE BACK TO CHANNEL'
+                    : 'ISOLATE · SPACE = PRINT · ESC = TABLE'
+                  : 'LIGHT TABLE · ⌘Y TO EXIT'}
+            </div>
+          )}
+
           <div className="pressbed-hud">
             <div className="hud-pill">
               <button
                 className="hud-btn"
+                disabled={platesOpen}
                 onClick={() => setZoom(Math.max(0.1, (zoom === 'fit' ? fitScale : zoom) / 1.25))}
               >
                 −
               </button>
-              <button className="hud-zoom" onClick={() => setZoom('fit')} title="Fit to bed">
-                {zoomPct}%
+              <button
+                className="hud-zoom"
+                disabled={platesOpen}
+                onClick={() => setZoom('fit')}
+                title="Fit to bed"
+              >
+                {platesOpen ? 'BOARD' : `${zoomPct}%`}
               </button>
               <button
                 className="hud-btn"
+                disabled={platesOpen}
                 onClick={() => setZoom(Math.min(4, (zoom === 'fit' ? fitScale : zoom) * 1.25))}
               >
                 +
               </button>
               <span className="hud-sep" />
               <button
-                className={`hud-btn hud-wide ${zoom === 'fit' ? 'is-active' : ''}`}
+                className={`hud-btn hud-wide ${!platesOpen && zoom === 'fit' ? 'is-active' : ''}`}
+                disabled={platesOpen}
                 onClick={() => setZoom('fit')}
               >
                 FIT
               </button>
               <button
-                className={`hud-btn hud-wide ${zoom === 1 ? 'is-active' : ''}`}
+                className={`hud-btn hud-wide ${!platesOpen && zoom === 1 ? 'is-active' : ''}`}
+                disabled={platesOpen}
                 onClick={() => setZoom(1)}
               >
                 1:1
@@ -912,7 +1531,7 @@ export default function App() {
             <div className="hud-pill">
               <button
                 className="hud-btn hud-wide"
-                disabled={!state.layers.length}
+                disabled={!state.layers.length || platesOpen}
                 title="Knock every drum out of true, like a press that needs a whack"
                 onClick={shakeAll}
               >
@@ -921,7 +1540,7 @@ export default function App() {
               </button>
               <button
                 className="hud-btn hud-wide"
-                disabled={!misregistered}
+                disabled={!misregistered || platesOpen}
                 title="Bring every drum back onto the registration mark"
                 onClick={alignAll}
               >
@@ -934,24 +1553,80 @@ export default function App() {
           <div className="pressbed-help" ref={helpRef}>
             {helpOpen && (
               <div className="help-pop">
-                <div className="help-head">REGISTRATION</div>
+                <div className="help-head">
+                  {platesOpen
+                    ? wipeOpen
+                      ? 'WIPE COMPARE'
+                      : isolateId
+                        ? 'CHANNEL ISOLATE'
+                        : 'LIGHT TABLE'
+                    : 'REGISTRATION'}
+                </div>
                 <p className="help-lede">
-                  EVERY DRUM PRINTS ITS OWN PASS. SHIFT ONE OFF TRUE AND ITS INK LANDS BESIDE THE
-                  REST — THAT'S THE RISO MISPRINT LOOK.
+                  {platesOpen
+                    ? wipeOpen
+                      ? 'DRAG THE HANDLE LEFT AND RIGHT TO COMPARE THE SOURCE ART WITH THE RISOGRAPH RENDER.'
+                      : isolateId
+                        ? isoPeekPrint
+                          ? 'COMPOSITE SNAP — SPACE RETURNS TO THE CHANNEL YOU WERE TUNING.'
+                          : 'CHANNEL SOLO. SPACE SNAPS TO THE COMPOSITE PRINT, SPACE AGAIN RETURNS HERE. EDIT IN THE RIGHT RAIL.'
+                        : 'CONTRIBUTIONS FIRST — CLICK A DRUM TO ISOLATE. ORIGINAL AND PRINT STAY AS SMALL REFERENCES UP TOP.'
+                    : 'EVERY DRUM PRINTS ITS OWN PASS. SHIFT ONE OFF TRUE AND ITS INK LANDS BESIDE THE REST — THAT’S THE RISO MISPRINT LOOK.'}
                 </p>
                 <dl className="help-keys">
-                  <dt>CLICK PROOF</dt>
-                  <dd>NEXT DRUM (SHIFT: BACK)</dd>
-                  <dt>DRAG PROOF</dt>
-                  <dd>SLIDE THIS PLATE</dd>
-                  <dt>SHIFT-DRAG</dt>
-                  <dd>SKEW THIS PLATE</dd>
-                  <dt>⌘-DRAG</dt>
-                  <dd>PAN THE BED</dd>
-                  <dt>ARROWS</dt>
-                  <dd>NUDGE ½PX (SHIFT: 2PX)</dd>
-                  <dt>NEAR TRUE</dt>
-                  <dd>THE PLATE SNAPS BACK</dd>
+                  {platesOpen ? (
+                    wipeOpen ? (
+                      <>
+                        <dt>DRAG / SLIDER</dt>
+                        <dd>WIPE ORIGINAL ↔ PRINT</dd>
+                        <dt>ESC</dt>
+                        <dd>BACK TO LIGHT TABLE</dd>
+                        <dt>⌘Y</dt>
+                        <dd>EXIT</dd>
+                      </>
+                    ) : isolateId ? (
+                      <>
+                        <dt>SPACE</dt>
+                        <dd>SNAP TO PRINT / BACK</dd>
+                        <dt>ARROWS</dt>
+                        <dd>PREV / NEXT DRUM</dd>
+                        <dt>ESC</dt>
+                        <dd>BACK TO LIGHT TABLE</dd>
+                        <dt>⌘Y</dt>
+                        <dd>EXIT</dd>
+                      </>
+                    ) : (
+                      <>
+                        <dt>⌘Y</dt>
+                        <dd>TOGGLE THIS BOARD</dd>
+                        <dt>CLICK A DRUM</dt>
+                        <dd>ISOLATE THAT CHANNEL</dd>
+                        <dt>CLICK ORIGINAL</dt>
+                        <dd>WIPE VS PRINT</dd>
+                        <dt>CLICK PRINT</dt>
+                        <dd>OPEN LIVE PROOF</dd>
+                        <dt>ESC</dt>
+                        <dd>EXIT</dd>
+                      </>
+                    )
+                  ) : (
+                    <>
+                      <dt>⌘Y</dt>
+                      <dd>LIGHT TABLE</dd>
+                      <dt>CLICK PROOF</dt>
+                      <dd>NEXT DRUM (SHIFT: BACK)</dd>
+                      <dt>DRAG PROOF</dt>
+                      <dd>PAN THE BED</dd>
+                      <dt>⌘-DRAG</dt>
+                      <dd>SLIDE THIS PLATE</dd>
+                      <dt>⌘-SHIFT-DRAG</dt>
+                      <dd>SKEW THIS PLATE</dd>
+                      <dt>ARROWS</dt>
+                      <dd>NUDGE ½PX (SHIFT: 2PX)</dd>
+                      <dt>NEAR TRUE</dt>
+                      <dd>THE PLATE SNAPS BACK</dd>
+                    </>
+                  )}
                 </dl>
               </div>
             )}
