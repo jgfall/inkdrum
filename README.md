@@ -26,8 +26,12 @@ simulating an actual riso workflow:
    riso never lines up twice.
 4. **Compositing** — translucent soy inks multiply over the paper, so
    overlapping pink + blue makes purple, exactly like layered riso passes.
-5. **Press condition** — dot gain/ink spread, uneven roller pressure, paper
-   tooth resisting ink on high fibers, pulp flecks, and finishing scuff.
+5. **Paper stock** — each named stock is a procedural material (fiber scale,
+   anisotropy, flecks, warmth, calender), not just a color. Tooth intensity
+   scales how hard that character reads; flecks and finish stay resolution-
+   normalized so preview and export match.
+6. **Press condition** — dot gain/ink spread, uneven roller pressure, press
+   wear (edge falloff, drum streaks, hickeys), and finishing scuff.
 
 ## Separations
 

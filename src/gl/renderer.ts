@@ -1,6 +1,8 @@
-import { VERT, FRAG, MASTER_FRAG } from './shader'
-import { inkById, paperHex } from '../inks'
+import { VERT, FRAG, MASTER_FRAG, SHADER_REV } from './shader'
+import { inkById, paperHex, paperProfile } from '../inks'
 import { MAX_LAYERS, type InkLayer, type StudioState } from '../types'
+
+export { SHADER_REV }
 
 export function hexToRgb(hex: string): [number, number, number] {
   const h = hex.replace('#', '')
@@ -20,6 +22,7 @@ export class RisoRenderer {
   private prog: WebGLProgram
   private masterProg: WebGLProgram
   private tex: WebGLTexture | null = null
+  private shaderRev = SHADER_REV
   imgW = 0
   imgH = 0
   canvas: HTMLCanvasElement
@@ -29,34 +32,48 @@ export class RisoRenderer {
     const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false })
     if (!gl) throw new Error('WebGL2 not supported')
     this.gl = gl
-
-    const compile = (type: number, src: string) => {
-      const s = gl.createShader(type)!
-      gl.shaderSource(s, src)
-      gl.compileShader(s)
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-        throw new Error(gl.getShaderInfoLog(s) ?? 'shader compile failed')
-      }
-      return s
-    }
-    const link = (fragSrc: string) => {
-      const p = gl.createProgram()!
-      gl.attachShader(p, compile(gl.VERTEX_SHADER, VERT))
-      gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fragSrc))
-      gl.linkProgram(p)
-      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-        throw new Error(gl.getProgramInfoLog(p) ?? 'link failed')
-      }
-      return p
-    }
-    this.prog = link(FRAG)
-    this.masterProg = link(MASTER_FRAG)
+    this.prog = this.link(FRAG)
+    this.masterProg = this.link(MASTER_FRAG)
 
     const buf = gl.createBuffer()
     gl.bindBuffer(gl.ARRAY_BUFFER, buf)
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
     gl.enableVertexAttribArray(0)
     gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
+  }
+
+  private compile(type: number, src: string) {
+    const gl = this.gl
+    const s = gl.createShader(type)!
+    gl.shaderSource(s, src)
+    gl.compileShader(s)
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+      throw new Error(gl.getShaderInfoLog(s) ?? 'shader compile failed')
+    }
+    return s
+  }
+
+  private link(fragSrc: string) {
+    const gl = this.gl
+    const p = gl.createProgram()!
+    gl.attachShader(p, this.compile(gl.VERTEX_SHADER, VERT))
+    gl.attachShader(p, this.compile(gl.FRAGMENT_SHADER, fragSrc))
+    gl.linkProgram(p)
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+      throw new Error(gl.getProgramInfoLog(p) ?? 'link failed')
+    }
+    return p
+  }
+
+  /** Recompile programs after HMR brings new shader source. */
+  syncShaders() {
+    if (this.shaderRev === SHADER_REV) return
+    const gl = this.gl
+    gl.deleteProgram(this.prog)
+    gl.deleteProgram(this.masterProg)
+    this.prog = this.link(FRAG)
+    this.masterProg = this.link(MASTER_FRAG)
+    this.shaderRev = SHADER_REV
   }
 
   setImage(source: TexImageSource & { width: number; height: number }) {
@@ -88,11 +105,17 @@ export class RisoRenderer {
     const layers = pressLayers(state)
     gl.uniform1i(u('u_count'), layers.length)
     gl.uniform1i(u('u_only'), only)
+    const paper = paperProfile(state)
     gl.uniform3fv(u('u_paper'), hexToRgb(paperHex(state)))
     gl.uniform1f(u('u_paperTex'), state.paperTex)
-    gl.uniform1f(u('u_bleed'), state.bleed)
-    gl.uniform1f(u('u_roller'), state.roller)
-    gl.uniform1f(u('u_grain'), state.grain)
+    gl.uniform4f(u('u_paperMat'), paper.fiberScale, paper.fiberAniso, paper.fleck, paper.warmth)
+    gl.uniform1f(u('u_paperTooth'), paper.tooth)
+    gl.uniform1f(u('u_paperCalender'), paper.calender)
+    gl.uniform1f(u('u_bleed'), state.bleed ?? 0)
+    gl.uniform1f(u('u_roller'), state.roller ?? 0)
+    gl.uniform1f(u('u_grain'), state.grain ?? 0)
+    const wearLoc = u('u_wear')
+    if (wearLoc) gl.uniform1f(wearLoc, state.wear ?? 0)
     gl.uniform1f(u('u_bright'), state.bright)
     gl.uniform1f(u('u_contrast'), state.contrast)
     gl.uniform1f(u('u_sat'), state.sat)
@@ -150,6 +173,7 @@ export class RisoRenderer {
 
   render(state: StudioState, outW: number, outH: number) {
     if (!this.tex) return
+    this.syncShaders()
     this.resize(outW, outH)
     this.bind(this.prog, state, -1)
     this.gl.drawArrays(this.gl.TRIANGLES, 0, 3)
@@ -167,6 +191,7 @@ export class RisoRenderer {
     outH: number,
   ) {
     if (!this.tex) return
+    this.syncShaders()
     this.resize(outW, outH)
     this.bind(mode === 'master' ? this.masterProg : this.prog, state, layerIndex)
     this.gl.drawArrays(this.gl.TRIANGLES, 0, 3)

@@ -48,10 +48,11 @@ export interface StudioState {
   selectedId: string | null
   paperId: string
   paperColor: string // hex, used when paperId === 'custom'
-  paperTex: number // 0..1 fiber tooth
+  paperTex: number // 0..1 intensity of the selected stock's tooth/fiber character
   bleed: number // 0..1 ink spread / dot gain
   roller: number // 0..1 uneven ink coverage
   grain: number // 0..1 overall scuff
+  wear: number // 0..1 press wear: edge falloff + drum streaks + hickeys
   bright: number // -0.5..0.5
   contrast: number // 0.4..2
   sat: number // 0..2

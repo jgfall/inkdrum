@@ -1693,6 +1693,13 @@ input[type='range']::-moz-range-thumb {
   opacity: 0;
   cursor: pointer;
 }
+.paper-stock-hint {
+  margin: 6px 0 2px;
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
 
 /* ---------------- misc ---------------- */
 

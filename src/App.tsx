@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { RisoRenderer, pressLayers } from './gl/renderer'
+import { RisoRenderer, pressLayers, SHADER_REV } from './gl/renderer'
 import { makeDemoImage } from './demoImage'
-import { INKS, PAPERS, PRESETS, defaultState, inkById, paperHex, randomRun } from './inks'
+import { INKS, PAPERS, PRESETS, defaultState, inkById, paperById, paperHex, randomRun } from './inks'
 import { MAX_LAYERS, SEP_MODES, TEX_MODES, makeLayer, uid, type InkLayer, type StudioState } from './types'
 import { Section, Select, Slider } from './components/controls'
 import {
@@ -157,7 +157,17 @@ interface PanDrag {
 }
 
 function mergeRecipe(state: StudioState, recipe: Partial<StudioState>): StudioState {
-  const merged = { ...state, ...recipe }
+  const legacy = recipe as Partial<StudioState> & {
+    edge?: number
+    streaks?: number
+    hickeys?: number
+  }
+  const wear =
+    legacy.wear ??
+    (legacy.edge != null || legacy.streaks != null || legacy.hickeys != null
+      ? Math.max(legacy.edge ?? 0, legacy.streaks ?? 0, legacy.hickeys ?? 0)
+      : undefined)
+  const merged = { ...state, ...recipe, ...(wear != null ? { wear } : {}) }
   merged.selectedId = merged.layers[0]?.id ?? null
   return merged
 }
@@ -322,8 +332,10 @@ export default function App() {
     setImgDims({ w: full.width, h: full.height })
   }, [])
 
+  const glCanvasRef = useRef<HTMLCanvasElement | null>(null)
   const canvasRef = useCallback(
     (el: HTMLCanvasElement | null) => {
+      glCanvasRef.current = el
       if (el && !rendererRef.current) {
         try {
           rendererRef.current = new RisoRenderer(el)
@@ -337,6 +349,21 @@ export default function App() {
     },
     [loadSource],
   )
+
+  // WebGL programs are compiled once — HMR of shader.ts leaves a stale program
+  // that ignores new uniforms like u_wear. Rebuild from the current module class
+  // whenever the shader rev bumps (same canvas / GL context is reused).
+  useEffect(() => {
+    const el = glCanvasRef.current
+    if (!el || !rendererRef.current) return
+    const prev = previewRef.current
+    try {
+      rendererRef.current = new RisoRenderer(el)
+      if (prev) rendererRef.current.setImage(prev)
+    } catch {
+      // context already established by the first mount
+    }
+  }, [SHADER_REV])
 
   useEffect(() => {
     try {
@@ -1571,7 +1598,7 @@ export default function App() {
                           ? 'COMPOSITE SNAP — SPACE RETURNS TO THE CHANNEL YOU WERE TUNING.'
                           : 'CHANNEL SOLO. SPACE SNAPS TO THE COMPOSITE PRINT, SPACE AGAIN RETURNS HERE. EDIT IN THE RIGHT RAIL.'
                         : 'CONTRIBUTIONS FIRST — CLICK A DRUM TO ISOLATE. ORIGINAL AND PRINT STAY AS SMALL REFERENCES UP TOP.'
-                    : 'EVERY DRUM PRINTS ITS OWN PASS. SHIFT ONE OFF TRUE AND ITS INK LANDS BESIDE THE REST — THAT’S THE RISO MISPRINT LOOK.'}
+                    : ''}
                 </p>
                 <dl className="help-keys">
                   {platesOpen ? (
@@ -1753,6 +1780,7 @@ export default function App() {
                 CUSTOM
               </label>
             </div>
+            <p className="paper-stock-hint">{paperById(state.paperId).desc}</p>
             <Slider
               label="PAPER TOOTH"
               value={state.paperTex}
@@ -1779,6 +1807,14 @@ export default function App() {
               max={1}
               fmt={(v) => `${Math.round(v * 100)}%`}
               onChange={(v) => set({ roller: v })}
+            />
+            <Slider
+              label="PRESS WEAR"
+              value={state.wear ?? 0}
+              min={0}
+              max={1}
+              fmt={(v) => `${Math.round(v * 100)}%`}
+              onChange={(v) => set({ wear: v })}
             />
             <Slider
               label="SCUFF + GRAIN"

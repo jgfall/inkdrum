@@ -53,25 +53,151 @@ export const INKS: Ink[] = [
 
 export const inkById = (id: string): Ink => INKS.find((i) => i.id === id) ?? INKS[0]
 
+/** Procedural surface params for a named paper stock. All fields are 0..1. */
 export interface Paper {
   id: string
   name: string
   hex: string
+  desc: string
+  /** Coarseness of the pulp lay (0 = fine bond, 1 = coarse newsprint). */
+  fiberScale: number
+  /** Machine-direction stretch (0 = isotropic, 1 = strongly laid). */
+  fiberAniso: number
+  /** Stock roughness / ink bite — character, scaled by paperTex. */
+  tooth: number
+  /** Pulp speck density. */
+  fleck: number
+  /** Local warm/cool mottling in the sheet. */
+  warmth: number
+  /** Smoothness from calendering (1 = polished, kills micro-tooth). */
+  calender: number
 }
 
 export const PAPERS: Paper[] = [
-  { id: 'white', name: 'BRIGHT WHITE', hex: '#FAFAF6' },
-  { id: 'cream', name: 'CREAM', hex: '#F5EEDC' },
-  { id: 'natural', name: 'NATURAL', hex: '#EFE5CB' },
-  { id: 'newsprint', name: 'NEWSPRINT', hex: '#E3DFD1' },
-  { id: 'gray', name: 'DOVE GRAY', hex: '#D6D4CC' },
-  { id: 'kraft', name: 'KRAFT', hex: '#C29A64' },
-  { id: 'blush', name: 'BLUSH', hex: '#F4DCD4' },
-  { id: 'custom', name: 'CUSTOM', hex: '#FFFFFF' },
+  {
+    id: 'white',
+    name: 'BRIGHT WHITE',
+    hex: '#FAFAF6',
+    desc: 'Fine calendered bond',
+    fiberScale: 0.22,
+    fiberAniso: 0.22,
+    tooth: 0.28,
+    fleck: 0.08,
+    warmth: 0.08,
+    calender: 0.88,
+  },
+  {
+    id: 'cream',
+    name: 'CREAM',
+    hex: '#F5EEDC',
+    desc: 'Soft laid fiber, warm',
+    fiberScale: 0.42,
+    fiberAniso: 0.4,
+    tooth: 0.48,
+    fleck: 0.28,
+    warmth: 0.55,
+    calender: 0.52,
+  },
+  {
+    id: 'natural',
+    name: 'NATURAL',
+    hex: '#EFE5CB',
+    desc: 'Unbleached soft pulp',
+    fiberScale: 0.5,
+    fiberAniso: 0.45,
+    tooth: 0.52,
+    fleck: 0.4,
+    warmth: 0.68,
+    calender: 0.38,
+  },
+  {
+    id: 'newsprint',
+    name: 'NEWSPRINT',
+    hex: '#E3DFD1',
+    desc: 'Coarse anisotropic pulp',
+    fiberScale: 0.88,
+    fiberAniso: 0.92,
+    tooth: 0.72,
+    fleck: 0.86,
+    warmth: 0.32,
+    calender: 0.12,
+  },
+  {
+    id: 'gray',
+    name: 'DOVE GRAY',
+    hex: '#D6D4CC',
+    desc: 'Fine cool fiber',
+    fiberScale: 0.3,
+    fiberAniso: 0.28,
+    tooth: 0.36,
+    fleck: 0.18,
+    warmth: 0.06,
+    calender: 0.72,
+  },
+  {
+    id: 'kraft',
+    name: 'KRAFT',
+    hex: '#C29A64',
+    desc: 'Rough warm stock',
+    fiberScale: 0.78,
+    fiberAniso: 0.55,
+    tooth: 0.88,
+    fleck: 0.78,
+    warmth: 0.82,
+    calender: 0.1,
+  },
+  {
+    id: 'blush',
+    name: 'BLUSH',
+    hex: '#F4DCD4',
+    desc: 'Soft fine tooth',
+    fiberScale: 0.34,
+    fiberAniso: 0.32,
+    tooth: 0.4,
+    fleck: 0.18,
+    warmth: 0.48,
+    calender: 0.62,
+  },
+  {
+    id: 'custom',
+    name: 'CUSTOM',
+    hex: '#FFFFFF',
+    desc: 'Neutral bond',
+    fiberScale: 0.4,
+    fiberAniso: 0.35,
+    tooth: 0.42,
+    fleck: 0.24,
+    warmth: 0.28,
+    calender: 0.55,
+  },
 ]
 
+export const paperById = (id: string): Paper => PAPERS.find((p) => p.id === id) ?? PAPERS[1]
+
 export const paperHex = (s: Pick<StudioState, 'paperId' | 'paperColor'>): string =>
-  s.paperId === 'custom' ? s.paperColor : (PAPERS.find((p) => p.id === s.paperId)?.hex ?? '#F5EEDC')
+  s.paperId === 'custom' ? s.paperColor : paperById(s.paperId).hex
+
+/** Material uniforms for the composite shader — color is separate via paperHex. */
+export interface PaperProfile {
+  fiberScale: number
+  fiberAniso: number
+  tooth: number
+  fleck: number
+  warmth: number
+  calender: number
+}
+
+export const paperProfile = (s: Pick<StudioState, 'paperId'>): PaperProfile => {
+  const p = paperById(s.paperId === 'custom' ? 'custom' : s.paperId)
+  return {
+    fiberScale: p.fiberScale,
+    fiberAniso: p.fiberAniso,
+    tooth: p.tooth,
+    fleck: p.fleck,
+    warmth: p.warmth,
+    calender: p.calender,
+  }
+}
 
 export interface Preset {
   id: string
@@ -87,10 +213,11 @@ export const PRESETS: Preset[] = [
     desc: 'Fluo pink + blue duotone',
     build: () => ({
       paperId: 'cream',
-      paperTex: 0.45,
+      paperTex: 0.5,
       bleed: 0.35,
       roller: 0.2,
       grain: 0.25,
+      wear: 0.34,
       layers: [
         makeLayer('blue', { sep: 0, tex: 0, scale: 2.5, density: 1.05, contrast: 1.15, angle: 15, offX: 2, offY: -1.5, rot: 0.15 }),
         makeLayer('fluopink', { sep: 2, tex: 0, scale: 2.5, density: 1.25, contrast: 1.1, angle: 75, offX: -2.5, offY: 2, rot: -0.2 }),
@@ -103,10 +230,11 @@ export const PRESETS: Preset[] = [
     desc: '4-drum CMYK halftone',
     build: () => ({
       paperId: 'white',
-      paperTex: 0.3,
+      paperTex: 0.4,
       bleed: 0.3,
       roller: 0.15,
       grain: 0.15,
+      wear: 0.23,
       layers: [
         makeLayer('yellow', { sep: 3, tex: 3, scale: 3, angle: 0, density: 1.1, offX: 1.5, offY: 1 }),
         makeLayer('fluopink', { sep: 2, tex: 3, scale: 3, angle: 75, density: 1.0, offX: -2, offY: 1.5, rot: 0.15 }),
@@ -121,10 +249,11 @@ export const PRESETS: Preset[] = [
     desc: 'Fluo orange + purple + teal',
     build: () => ({
       paperId: 'white',
-      paperTex: 0.3,
+      paperTex: 0.4,
       bleed: 0.3,
       roller: 0.14,
       grain: 0.18,
+      wear: 0.25,
       layers: [
         makeLayer('fluoorange', { sep: 10, tex: 1, scale: 2.2, density: 1.15, contrast: 1.15, angle: 30, offX: 1.5, offY: -1, rot: 0.1 }),
         makeLayer('teal', { sep: 7, tex: 3, scale: 2.8, density: 0.85, contrast: 1.15, angle: 15, offX: 0.5, offY: 1.5, rot: -0.08 }),
@@ -138,10 +267,11 @@ export const PRESETS: Preset[] = [
     desc: 'Coarse black halftone on newsprint',
     build: () => ({
       paperId: 'newsprint',
-      paperTex: 0.6,
+      paperTex: 0.45,
       bleed: 0.45,
       roller: 0.3,
       grain: 0.35,
+      wear: 0.5,
       layers: [
         makeLayer('black', { sep: 0, tex: 3, scale: 3.5, angle: 45, density: 1.05, contrast: 1.2, offX: 1, offY: 1 }),
         makeLayer('brightred', { sep: 5, tex: 3, scale: 3.5, angle: 75, density: 1.3, offX: -3, offY: 2, rot: 0.3 }),
@@ -154,10 +284,11 @@ export const PRESETS: Preset[] = [
     desc: 'Hunter green + gold on natural',
     build: () => ({
       paperId: 'natural',
-      paperTex: 0.35,
+      paperTex: 0.42,
       bleed: 0.25,
       roller: 0.12,
       grain: 0.16,
+      wear: 0.29,
       layers: [
         makeLayer('flatgold', {
           sep: 10,
@@ -190,10 +321,11 @@ export const PRESETS: Preset[] = [
     desc: 'Single-drum medium blue',
     build: () => ({
       paperId: 'white',
-      paperTex: 0.35,
+      paperTex: 0.42,
       bleed: 0.3,
       roller: 0.2,
       grain: 0.2,
+      wear: 0.27,
       layers: [
         makeLayer('mediumblue', { sep: 0, tex: 5, scale: 2.5, density: 1.2, contrast: 1.35, angle: 45 }),
       ],
@@ -205,10 +337,11 @@ export const PRESETS: Preset[] = [
     desc: 'Red + yellow line screens',
     build: () => ({
       paperId: 'natural',
-      paperTex: 0.5,
+      paperTex: 0.45,
       bleed: 0.5,
       roller: 0.25,
       grain: 0.3,
+      wear: 0.42,
       layers: [
         makeLayer('yellow', { sep: 10, tex: 6, density: 1.5, angle: 0 }),
         makeLayer('brightred', { sep: 0, tex: 4, scale: 2.8, density: 1.1, contrast: 1.2, angle: 23, offX: -2.5, offY: 1.5, rot: 0.3 }),
@@ -221,10 +354,11 @@ export const PRESETS: Preset[] = [
     desc: 'Midnight + fluo orange + aqua',
     build: () => ({
       paperId: 'white',
-      paperTex: 0.35,
+      paperTex: 0.42,
       bleed: 0.4,
       roller: 0.2,
       grain: 0.25,
+      wear: 0.32,
       layers: [
         makeLayer('aqua', { sep: 10, tex: 1, scale: 2.2, density: 1.15, contrast: 1.1, angle: 10, offX: 2, offY: -1 }),
         makeLayer('fluoorange', { sep: 2, tex: 0, scale: 2, density: 1.15, contrast: 1.15, angle: 75, offX: -2, offY: 2, rot: 0.18 }),
@@ -238,10 +372,11 @@ export const PRESETS: Preset[] = [
     desc: 'Purple + pink + sunflower',
     build: () => ({
       paperId: 'cream',
-      paperTex: 0.45,
+      paperTex: 0.5,
       bleed: 0.35,
       roller: 0.2,
       grain: 0.25,
+      wear: 0.34,
       layers: [
         makeLayer('sunflower', { sep: 10, tex: 1, scale: 2.2, density: 1.3, contrast: 1.05, angle: 0, offX: 1, offY: 1 }),
         makeLayer('fluopink', { sep: 2, tex: 0, scale: 2, density: 1.05, contrast: 1.1, angle: 75, offX: -2, offY: 1.5 }),
@@ -255,10 +390,11 @@ export const PRESETS: Preset[] = [
     desc: 'Federal blue + mint duotone',
     build: () => ({
       paperId: 'natural',
-      paperTex: 0.5,
+      paperTex: 0.45,
       bleed: 0.35,
       roller: 0.2,
       grain: 0.2,
+      wear: 0.32,
       layers: [
         makeLayer('mint', { sep: 10, tex: 1, scale: 2.2, density: 1.25, contrast: 1.05, angle: 75, offX: -1.5, offY: 1 }),
         makeLayer('federal', { sep: 0, tex: 0, scale: 2, density: 1.15, contrast: 1.2, angle: 15, offX: 2, offY: -1.5, rot: 0.15 }),
@@ -271,10 +407,11 @@ export const PRESETS: Preset[] = [
     desc: 'Scarlet + medium blue + yellow',
     build: () => ({
       paperId: 'white',
-      paperTex: 0.3,
+      paperTex: 0.4,
       bleed: 0.28,
       roller: 0.14,
       grain: 0.18,
+      wear: 0.25,
       layers: [
         makeLayer('yellow', { sep: 10, tex: 6, density: 1.3, contrast: 1.05, angle: 0, offX: 1, offY: 1 }),
         makeLayer('scarlet', { sep: 5, tex: 1, scale: 2.2, density: 1.05, contrast: 1.15, angle: 75, offX: -1, offY: 1 }),
@@ -288,10 +425,11 @@ export const PRESETS: Preset[] = [
     desc: 'Hunter green + paprika + gold',
     build: () => ({
       paperId: 'cream',
-      paperTex: 0.35,
+      paperTex: 0.48,
       bleed: 0.28,
       roller: 0.14,
       grain: 0.18,
+      wear: 0.29,
       layers: [
         makeLayer('flatgold', { sep: 10, tex: 3, scale: 2.8, density: 1.1, contrast: 1.1, angle: 45, offX: 0.5, offY: 0.5 }),
         makeLayer('paprika', { sep: 5, tex: 1, scale: 2.2, density: 1, contrast: 1.15, angle: 75, offX: -1, offY: 1 }),
@@ -330,6 +468,7 @@ export function randomRun(): Partial<StudioState> {
     bleed: clamp(vary(recipe.bleed ?? 0.35, 0.05), 0.2, 0.6),
     roller: clamp(vary(recipe.roller ?? 0.2, 0.05), 0.1, 0.4),
     grain: clamp(vary(recipe.grain ?? 0.25, 0.05), 0.1, 0.4),
+    wear: clamp(vary(recipe.wear ?? 0.3, 0.06), 0.08, 0.65),
   }
 }
 
@@ -340,10 +479,11 @@ export function defaultState(): StudioState {
     selectedId: null,
     paperId: 'cream',
     paperColor: '#F5EEDC',
-    paperTex: 0.45,
+    paperTex: 0.5,
     bleed: 0.35,
     roller: 0.2,
     grain: 0.25,
+    wear: 0.32,
     bright: 0,
     contrast: 1,
     sat: 1,
