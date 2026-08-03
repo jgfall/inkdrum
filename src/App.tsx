@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type SetStateAction } from 'react'
 import { RisoRenderer, pressLayers, SHADER_REV } from './gl/renderer'
 import { makeDemoImage } from './demoImage'
 import { INKS, PAPERS, PRESETS, defaultState, inkById, paperById, paperHex, randomRun } from './inks'
@@ -45,7 +45,6 @@ const round = (v: number, digits: number) => {
 const REG_LIMIT = 20
 const SKEW_LIMIT = 2
 const DRAG_SLOP = 4
-const NUDGE_STEP = 0.5
 /** Thumbnail edges for the Y light-table — bookends, hero drums, channel strip, wipe. */
 /** Compact reference thumbs (original / print) above the contribution grid. */
 const PLATES_REF = 180
@@ -55,8 +54,14 @@ const PLATES_WIPE = 960
 const PLATES_ISO = 640
 /** Plates catch on true registration so a drag can find it exactly. */
 const magnet = (v: number, pull: number) => (Math.abs(v) < pull ? 0 : v)
-const toStep = (v: number) => Math.round(v / NUDGE_STEP) * NUDGE_STEP
 const signed = (v: number, digits = 1) => `${v > 0 ? '+' : ''}${v.toFixed(digits)}`
+
+const HISTORY_LIMIT = 60
+const HISTORY_COALESCE_MS = 400
+
+function cloneState(s: StudioState): StudioState {
+  return { ...s, layers: s.layers.map((layer) => ({ ...layer })) }
+}
 
 /** Accent chips for the channel tiles on the plates board. */
 const CHANNEL_ACCENT: Record<number, string> = {
@@ -336,6 +341,59 @@ export default function App() {
   const [imgDims, setImgDims] = useState({ w: 0, h: 0 })
   const [zoom, setZoom] = useState<'fit' | number>(() => bootSession?.zoom ?? 'fit')
   const restoreImageRef = useRef(!!bootSession)
+  const stateRef = useRef(state)
+  stateRef.current = state
+  const pastRef = useRef<StudioState[]>([])
+  const futureRef = useRef<StudioState[]>([])
+  const historyCoalesceRef = useRef(false)
+  const historyCoalesceTimer = useRef(0)
+
+  /** Open an undo point; rapid edits (slider / drag) share one step. */
+  const beginHistory = useCallback(() => {
+    if (!historyCoalesceRef.current) {
+      historyCoalesceRef.current = true
+      pastRef.current.push(cloneState(stateRef.current))
+      if (pastRef.current.length > HISTORY_LIMIT) pastRef.current.shift()
+      futureRef.current = []
+    }
+    window.clearTimeout(historyCoalesceTimer.current)
+    historyCoalesceTimer.current = window.setTimeout(() => {
+      historyCoalesceRef.current = false
+    }, HISTORY_COALESCE_MS)
+  }, [])
+
+  const commit = useCallback(
+    (updater: SetStateAction<StudioState>) => {
+      beginHistory()
+      setState(updater)
+    },
+    [beginHistory],
+  )
+
+  const undo = useCallback(() => {
+    historyCoalesceRef.current = false
+    window.clearTimeout(historyCoalesceTimer.current)
+    setState((prev) => {
+      const snap = pastRef.current.pop()
+      if (!snap) return prev
+      futureRef.current.push(cloneState(prev))
+      return snap
+    })
+  }, [])
+
+  const redo = useCallback(() => {
+    historyCoalesceRef.current = false
+    window.clearTimeout(historyCoalesceTimer.current)
+    setState((prev) => {
+      const snap = futureRef.current.pop()
+      if (!snap) return prev
+      pastRef.current.push(cloneState(prev))
+      return snap
+    })
+  }, [])
+
+  useEffect(() => () => window.clearTimeout(historyCoalesceTimer.current), [])
+
   const [busy, setBusy] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const [layerPreview, setLayerPreview] = useState<{ id: string; patch: Partial<InkLayer> } | null>(null)
@@ -499,8 +557,8 @@ export default function App() {
         setImgName(file.name.toUpperCase())
         const process = PRESETS.find((preset) => preset.id === 'process')
         if (process) {
-          setState((state) =>
-            mergeRecipe(state, {
+          commit((studio) =>
+            mergeRecipe(studio, {
               ...process.build(),
               bright: 0,
               contrast: 1,
@@ -513,7 +571,7 @@ export default function App() {
         // unreadable file — ignore
       }
     },
-    [loadSource],
+    [loadSource, commit],
   )
 
   const renderState = useMemo<StudioState>(() => {
@@ -643,15 +701,15 @@ export default function App() {
 
   const selected = state.layers.find((l) => l.id === state.selectedId) ?? null
 
-  const set = (patch: Partial<StudioState>) => setState((s) => ({ ...s, ...patch }))
+  const set = (patch: Partial<StudioState>) => commit((s) => ({ ...s, ...patch }))
   const setLayer = (id: string, patch: Partial<InkLayer>) =>
-    setState((s) => ({
+    commit((s) => ({
       ...s,
       layers: s.layers.map((l) => (l.id === id ? { ...l, ...patch } : l)),
     }))
 
   const addLayer = () => {
-    setState((s) => {
+    commit((s) => {
       if (s.layers.length >= MAX_LAYERS) return s
       const used = new Set(s.layers.map((l) => l.inkId))
       const ink = INKS.find((i) => !used.has(i.id)) ?? INKS[0]
@@ -676,14 +734,14 @@ export default function App() {
         exitIsolate()
       }
     }
-    setState((s) => {
+    commit((s) => {
       const layers = s.layers.filter((l) => l.id !== id)
       return { ...s, layers, selectedId: s.selectedId === id ? (layers[0]?.id ?? null) : s.selectedId }
     })
   }
 
   const moveLayer = (id: string, dir: -1 | 1) =>
-    setState((s) => {
+    commit((s) => {
       const i = s.layers.findIndex((l) => l.id === id)
       const j = i + dir
       if (i < 0 || j < 0 || j >= s.layers.length) return s
@@ -695,7 +753,7 @@ export default function App() {
   const applyPreset = (id: string) => {
     const p = PRESETS.find((x) => x.id === id)
     if (!p) return
-    setState((s) => mergeRecipe(s, p.build()))
+    commit((s) => mergeRecipe(s, p.build()))
   }
 
   const saveCustomRecipe = () => {
@@ -711,7 +769,7 @@ export default function App() {
 
   const applyCustomRecipe = (recipe: SavedRecipe) => {
     const layers = recipe.state.layers.map((layer) => ({ ...layer, id: uid() }))
-    setState((s) => mergeRecipe(s, { ...recipe.state, layers }))
+    commit((s) => mergeRecipe(s, { ...recipe.state, layers }))
   }
 
   const removeCustomRecipe = (id: string) => {
@@ -719,14 +777,17 @@ export default function App() {
   }
 
   const randomize = () => {
-    setState((s) => mergeRecipe(s, randomRun()))
+    commit((s) => mergeRecipe(s, randomRun()))
   }
 
   /** Replays the paper animation even when the same jolt fires twice in a row. */
-  const jolt = (kind: 'shake' | 'align') => setFx((f) => ({ kind, n: (f?.n ?? 0) + 1 }))
+  const jolt = useCallback(
+    (kind: 'shake' | 'align') => setFx((f) => ({ kind, n: (f?.n ?? 0) + 1 })),
+    [],
+  )
 
-  const shakeAll = () => {
-    setState((s) => ({
+  const shakeAll = useCallback(() => {
+    commit((s) => ({
       ...s,
       layers: s.layers.map((l) => ({
         ...l,
@@ -737,12 +798,12 @@ export default function App() {
       })),
     }))
     jolt('shake')
-  }
+  }, [commit, jolt])
 
-  const alignAll = () => {
-    setState((s) => ({ ...s, layers: s.layers.map((l) => ({ ...l, offX: 0, offY: 0, rot: 0 })) }))
+  const alignAll = useCallback(() => {
+    commit((s) => ({ ...s, layers: s.layers.map((l) => ({ ...l, offX: 0, offY: 0, rot: 0 })) }))
     jolt('align')
-  }
+  }, [commit, jolt])
 
   const misregistered = state.layers.some((l) => l.offX !== 0 || l.offY !== 0 || l.rot !== 0)
   const plateOffTrue = !!selected && (!!selected.offX || !!selected.offY || !!selected.rot)
@@ -760,13 +821,14 @@ export default function App() {
 
   useEffect(() => () => window.clearTimeout(flashTimer.current), [])
 
-  const cycleDrum = (dir: 1 | -1) =>
+  const cycleDrum = useCallback((dir: 1 | -1) => {
     setState((s) => {
       if (!s.layers.length) return s
       const i = s.layers.findIndex((l) => l.id === s.selectedId)
       if (i < 0) return { ...s, selectedId: s.layers[0].id }
       return { ...s, selectedId: s.layers[(i + dir + s.layers.length) % s.layers.length].id }
     })
+  }, [])
 
   // ---- plain drag pans the bed; ⌘/ctrl-drag registers the selected plate ----
   const startPan = (
@@ -890,7 +952,7 @@ export default function App() {
     }
   }
 
-  // ---- studio keys: Y plates board, Space zoom, arrows nudge the selected plate ----
+  // ---- studio keys: Y plates, Space zoom, S/A shake/align, arrows cycle drums ----
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
@@ -901,6 +963,22 @@ export default function App() {
         e.preventDefault()
         // Sliders keep focus after drag; blur so the next key isn't eaten by the control.
         if (t && !typing && typeof t.blur === 'function') t.blur()
+      }
+
+      // ⌘/Ctrl+Z undo, ⌘/Ctrl+Shift+Z redo (Ctrl+Y redo on non-Mac)
+      if ((e.metaKey || e.ctrlKey) && !typing) {
+        const key = e.key.toLowerCase()
+        if (key === 'z') {
+          e.preventDefault()
+          if (e.shiftKey) redo()
+          else undo()
+          return
+        }
+        if (key === 'y' && e.ctrlKey && !e.metaKey && !e.shiftKey) {
+          e.preventDefault()
+          redo()
+          return
+        }
       }
 
       // Y — light table (plain key; ⌘Y steals browser history/redo)
@@ -946,54 +1024,81 @@ export default function App() {
         return
       }
 
-      // leave the rails alone so arrows still drive focused controls / scroll
-      if (typing || (t && t.closest('.rail'))) return
-      if (platesOpen) {
-        // in isolation, arrows step between drums on the light table
-        if (isolateId && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-          e.preventDefault()
+      // S / A — shake & align on the press bed (same gating as the HUD buttons)
+      if (
+        !typing &&
+        !platesOpen &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        (e.key.toLowerCase() === 's' || e.key.toLowerCase() === 'a')
+      ) {
+        if (e.key.toLowerCase() === 's') {
+          if (!state.layers.length) return
+          takeStudioKey()
+          shakeAll()
+          return
+        }
+        if (!state.layers.some((l) => l.offX !== 0 || l.offY !== 0 || l.rot !== 0)) return
+        takeStudioKey()
+        alignAll()
+        return
+      }
+
+      // Arrows cycle drums / channels. Leave range inputs alone so sliders
+      // can still be nudged with the keyboard while focused.
+      const onRange = t instanceof HTMLInputElement && t.type === 'range'
+      if (
+        !typing &&
+        !onRange &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        (e.key === 'ArrowLeft' ||
+          e.key === 'ArrowRight' ||
+          e.key === 'ArrowUp' ||
+          e.key === 'ArrowDown')
+      ) {
+        if (!state.layers.length) return
+        if (platesOpen && (wipeOpen || !isolateId)) return
+        const dir: 1 | -1 = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1
+        takeStudioKey()
+        if (platesOpen && isolateId) {
           const i = state.layers.findIndex((l) => l.id === isolateId)
           if (i >= 0 && state.layers.length > 1) {
-            const next =
-              state.layers[(i + (e.key === 'ArrowRight' ? 1 : -1) + state.layers.length) % state.layers.length]
+            const next = state.layers[(i + dir + state.layers.length) % state.layers.length]
             setIsoPeekPrint(false)
             setIsolateId(next.id)
             set({ selectedId: next.id })
           }
+          return
         }
+        cycleDrum(dir)
+        flashPlate()
         return
       }
-      const nudge: Record<string, [number, number]> = {
-        ArrowLeft: [-1, 0],
-        ArrowRight: [1, 0],
-        ArrowUp: [0, -1],
-        ArrowDown: [0, 1],
-      }
-      const dir = nudge[e.key]
-      if (!dir) return
-      const step = e.shiftKey ? 4 * NUDGE_STEP : NUDGE_STEP
-      e.preventDefault()
-      setState((s) => {
-        const id = s.selectedId
-        if (!id) return s
-        // snap onto the nudge grid so repeated taps can land exactly on true
-        return {
-          ...s,
-          layers: s.layers.map((l) =>
-            l.id === id
-              ? {
-                  ...l,
-                  offX: clamp(toStep(l.offX + dir[0] * step), -REG_LIMIT, REG_LIMIT),
-                  offY: clamp(toStep(l.offY + dir[1] * step), -REG_LIMIT, REG_LIMIT),
-                }
-              : l,
-          ),
-        }
-      })
+
+      // leave the rails alone so remaining keys don't fight focused controls
+      if (typing || (t && t.closest('.rail'))) return
+      if (platesOpen) return
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [platesOpen, wipeOpen, isolateId, isoPeekPrint, closePlates, exitIsolate, state.layers])
+  }, [
+    platesOpen,
+    wipeOpen,
+    isolateId,
+    isoPeekPrint,
+    closePlates,
+    exitIsolate,
+    state.layers,
+    shakeAll,
+    alignAll,
+    cycleDrum,
+    flashPlate,
+    undo,
+    redo,
+  ])
 
   /** Swap in the full-res source, run `job`, then restore the preview. */
   const onPress = async (label: string, job: (r: RisoRenderer, full: HTMLCanvasElement) => Promise<void>) => {
@@ -1698,7 +1803,7 @@ export default function App() {
               <button
                 className="hud-btn hud-wide"
                 disabled={!state.layers.length || platesOpen}
-                title="Knock every drum out of true, like a press that needs a whack"
+                title="Knock every drum out of true (S)"
                 onClick={shakeAll}
               >
                 <ShakeIcon />
@@ -1707,7 +1812,7 @@ export default function App() {
               <button
                 className="hud-btn hud-wide"
                 disabled={!misregistered || platesOpen}
-                title="Bring every drum back onto the registration mark"
+                title="Bring every drum back onto the registration mark (A)"
                 onClick={alignAll}
               >
                 <AlignIcon />
@@ -1754,8 +1859,8 @@ export default function App() {
                       <>
                         <dt>SPACE</dt>
                         <dd>SNAP TO PRINT / BACK</dd>
-                        <dt>ARROWS</dt>
-                        <dd>PREV / NEXT DRUM</dd>
+                        <dt>←→↑↓</dt>
+                        <dd>PREV / NEXT CHANNEL</dd>
                         <dt>ESC</dt>
                         <dd>BACK TO LIGHT TABLE</dd>
                         <dt>Y</dt>
@@ -1781,6 +1886,16 @@ export default function App() {
                       <dd>FIT ↔ 1:1</dd>
                       <dt>Y</dt>
                       <dd>LIGHT TABLE</dd>
+                      <dt>S</dt>
+                      <dd>SHAKE</dd>
+                      <dt>A</dt>
+                      <dd>ALIGN</dd>
+                      <dt>⌘Z</dt>
+                      <dd>UNDO</dd>
+                      <dt>⌘⇧Z</dt>
+                      <dd>REDO</dd>
+                      <dt>←→↑↓</dt>
+                      <dd>PREV / NEXT DRUM</dd>
                       <dt>CLICK PROOF</dt>
                       <dd>NEXT DRUM (SHIFT: BACK)</dd>
                       <dt>DRAG PROOF</dt>
@@ -1789,8 +1904,6 @@ export default function App() {
                       <dd>SLIDE THIS PLATE</dd>
                       <dt>⌘-SHIFT-DRAG</dt>
                       <dd>SKEW THIS PLATE</dd>
-                      <dt>ARROWS</dt>
-                      <dd>NUDGE ½PX (SHIFT: 2PX)</dd>
                       <dt>NEAR TRUE</dt>
                       <dd>THE PLATE SNAPS BACK</dd>
                     </>
