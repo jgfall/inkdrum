@@ -1596,28 +1596,16 @@ input[type='range']::-moz-range-thumb {
   }
 }
 
-/* the sheet itself, jolted out of register and snapped back */
+/* the sheet itself — one sharp back-and-forth, then settled */
 @keyframes paper-shake {
   0% {
     transform: translate3d(0, 0, 0) rotate(0deg);
   }
-  12% {
-    transform: translate3d(-7px, 3px, 0) rotate(-0.7deg);
+  35% {
+    transform: translate3d(-8px, 3px, 0) rotate(-0.65deg);
   }
-  25% {
-    transform: translate3d(6px, -4px, 0) rotate(0.55deg);
-  }
-  38% {
-    transform: translate3d(-5px, -2px, 0) rotate(-0.4deg);
-  }
-  52% {
-    transform: translate3d(4px, 3px, 0) rotate(0.3deg);
-  }
-  66% {
-    transform: translate3d(-3px, -1px, 0) rotate(-0.18deg);
-  }
-  80% {
-    transform: translate3d(2px, 1px, 0) rotate(0.1deg);
+  70% {
+    transform: translate3d(7px, -2px, 0) rotate(0.5deg);
   }
   100% {
     transform: translate3d(0, 0, 0) rotate(0deg);
@@ -1639,7 +1627,7 @@ input[type='range']::-moz-range-thumb {
 }
 .fx-shake-a,
 .fx-shake-b {
-  animation: paper-shake 0.55s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+  animation: paper-shake 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .fx-align-a,
 .fx-align-b {

@@ -205,6 +205,15 @@ function channelProbe(state: StudioState, sep: number): StudioState {
 
 const RECIPES_KEY = 'inkdrum-custom-recipes-v1'
 
+/** True only for fields where letter/space keys should type, not run studio shortcuts. */
+function isTextEntryTarget(t: EventTarget | null): boolean {
+  if (!(t instanceof HTMLElement)) return false
+  if (t.isContentEditable) return true
+  if (t instanceof HTMLTextAreaElement || t instanceof HTMLSelectElement) return true
+  if (!(t instanceof HTMLInputElement)) return false
+  return !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file'].includes(t.type)
+}
+
 interface SavedRecipe {
   id: string
   name: string
@@ -885,8 +894,14 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
-      const typing =
-        !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
+      // Range/color/checkbox focus must not block Space/Y — only real text entry.
+      const typing = isTextEntryTarget(t)
+
+      const takeStudioKey = () => {
+        e.preventDefault()
+        // Sliders keep focus after drag; blur so the next key isn't eaten by the control.
+        if (t && !typing && typeof t.blur === 'function') t.blur()
+      }
 
       // Y — light table (plain key; ⌘Y steals browser history/redo)
       if (
@@ -896,7 +911,7 @@ export default function App() {
         !e.altKey &&
         !typing
       ) {
-        e.preventDefault()
+        takeStudioKey()
         if (platesOpen) closePlates()
         else setPlatesOpen(true)
         return
@@ -917,15 +932,23 @@ export default function App() {
         return
       }
 
-      // leave the rails alone so arrows still scroll and drive their controls
-      if (typing || (t && t.closest('.rail'))) return
-      if (platesOpen) {
-        // Space — snap between isolated channel and the composite print
-        if (isolateId && e.code === 'Space') {
-          e.preventDefault()
-          setIsoPeekPrint((peek) => !peek)
+      // Space is a studio shortcut even when a rail slider still has focus.
+      if (e.code === 'Space' && !typing) {
+        if (platesOpen) {
+          if (isolateId) {
+            takeStudioKey()
+            setIsoPeekPrint((peek) => !peek)
+          }
           return
         }
+        takeStudioKey()
+        setZoom((z) => (z === 'fit' ? 1 : 'fit'))
+        return
+      }
+
+      // leave the rails alone so arrows still drive focused controls / scroll
+      if (typing || (t && t.closest('.rail'))) return
+      if (platesOpen) {
         // in isolation, arrows step between drums on the light table
         if (isolateId && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
           e.preventDefault()
@@ -938,12 +961,6 @@ export default function App() {
             set({ selectedId: next.id })
           }
         }
-        return
-      }
-      // Space — toggle Fit ↔ 1:1 on the press bed
-      if (e.code === 'Space') {
-        e.preventDefault()
-        setZoom((z) => (z === 'fit' ? 1 : 'fit'))
         return
       }
       const nudge: Record<string, [number, number]> = {

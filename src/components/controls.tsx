@@ -74,6 +74,11 @@ export function Slider({
         step={step}
         value={value}
         onChange={(e) => onChange(parseFloat(e.target.value))}
+        onPointerUp={(e) => e.currentTarget.blur()}
+        onKeyUp={(e) => {
+          // After finishing a keyboard tweak, release focus so Space/Y work again.
+          if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur()
+        }}
         onDoubleClick={() => onChange(Math.min(max, Math.max(min, (min + max) / 2)))}
       />
     </div>
