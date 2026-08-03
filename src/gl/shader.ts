@@ -1,5 +1,5 @@
 /** Bump when FRAG/COMMON change so the live renderer recompiles (HMR-safe). */
-export const SHADER_REV = 5
+export const SHADER_REV = 6
 
 export const VERT = `#version 300 es
 layout(location=0) in vec2 a_pos;
@@ -221,7 +221,8 @@ void main(){
     cov *= 1.0 - u_roller * 0.55 * band;
 
     // --- press wear (edge falloff + drum streaks + hickeys) ---
-    float w = clamp(u_wear, 0.0, 1.0);
+    // Slider is remapped so former ~40% intensity reads as 100%.
+    float w = clamp(u_wear, 0.0, 1.0) * 0.4;
 
     // Hard edge / lead-edge starve — at full wear the margins go nearly bare.
     float edgeX = smoothstep(0.0, 0.22, uv.x) * smoothstep(1.0, 0.78, uv.x);
