@@ -639,7 +639,7 @@ button:disabled {
   display: block;
 }
 
-/* ---------------- plates board / light table (⌘Y) ---------------- */
+/* ---------------- plates board / light table (Y) ---------------- */
 
 .plates-board {
   width: min(100%, 1120px);

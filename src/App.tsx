@@ -45,7 +45,7 @@ const REG_LIMIT = 20
 const SKEW_LIMIT = 2
 const DRAG_SLOP = 4
 const NUDGE_STEP = 0.5
-/** Thumbnail edges for the ⌘Y light-table — bookends, hero drums, channel strip, wipe. */
+/** Thumbnail edges for the Y light-table — bookends, hero drums, channel strip, wipe. */
 /** Compact reference thumbs (original / print) above the contribution grid. */
 const PLATES_REF = 180
 const PLATES_DRUM = 360
@@ -332,7 +332,7 @@ export default function App() {
   const [panning, setPanning] = useState(false)
   const [plateFlash, setPlateFlash] = useState(false)
   const [helpOpen, setHelpOpen] = useState(false)
-  /** ⌘Y — light table: original, each drum’s channel→pass, and the composite. */
+  /** Y — light table: original, each drum’s channel→pass, and the composite. */
   const [platesOpen, setPlatesOpen] = useState(false)
   /** From the light table: wipe compare between original art and the print. */
   const [wipeOpen, setWipeOpen] = useState(false)
@@ -853,15 +853,21 @@ export default function App() {
     }
   }
 
-  // ---- studio keys: ⌘Y plates board, arrows nudge the selected plate ----
+  // ---- studio keys: Y plates board, Space zoom, arrows nudge the selected plate ----
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null
       const typing =
         !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))
 
-      // ⌘/Ctrl+Y — Figma-style alternate view, but for separations instead of outlines
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y' && !typing) {
+      // Y — light table (plain key; ⌘Y steals browser history/redo)
+      if (
+        e.key.toLowerCase() === 'y' &&
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !typing
+      ) {
         e.preventDefault()
         if (platesOpen) closePlates()
         else setPlatesOpen(true)
@@ -904,6 +910,12 @@ export default function App() {
             set({ selectedId: next.id })
           }
         }
+        return
+      }
+      // Space — toggle Fit ↔ 1:1 on the press bed
+      if (e.code === 'Space') {
+        e.preventDefault()
+        setZoom((z) => (z === 'fit' ? 1 : 'fit'))
         return
       }
       const nudge: Record<string, [number, number]> = {
@@ -1585,12 +1597,12 @@ export default function App() {
           {platesOpen && (
             <div className="plates-banner" aria-hidden="true">
               {wipeOpen
-                ? 'WIPE · ESC BACK · ⌘Y EXIT'
+                ? 'WIPE · ESC BACK · Y EXIT'
                 : isolateId
                   ? isoPeekPrint
                     ? 'PRINT PEEK · SPACE BACK TO CHANNEL'
                     : 'ISOLATE · SPACE = PRINT · ESC = TABLE'
-                  : 'LIGHT TABLE · ⌘Y TO EXIT'}
+                  : 'LIGHT TABLE · Y TO EXIT'}
             </div>
           )}
 
@@ -1622,6 +1634,7 @@ export default function App() {
               <button
                 className={`hud-btn hud-wide ${!platesOpen && zoom === 'fit' ? 'is-active' : ''}`}
                 disabled={platesOpen}
+                title="Fit in view (Space)"
                 onClick={() => setZoom('fit')}
               >
                 FIT
@@ -1629,6 +1642,7 @@ export default function App() {
               <button
                 className={`hud-btn hud-wide ${!platesOpen && zoom === 1 ? 'is-active' : ''}`}
                 disabled={platesOpen}
+                title="Actual pixels (Space)"
                 onClick={() => setZoom(1)}
               >
                 1:1
@@ -1688,7 +1702,7 @@ export default function App() {
                         <dd>WIPE ORIGINAL ↔ PRINT</dd>
                         <dt>ESC</dt>
                         <dd>BACK TO LIGHT TABLE</dd>
-                        <dt>⌘Y</dt>
+                        <dt>Y</dt>
                         <dd>EXIT</dd>
                       </>
                     ) : isolateId ? (
@@ -1699,12 +1713,12 @@ export default function App() {
                         <dd>PREV / NEXT DRUM</dd>
                         <dt>ESC</dt>
                         <dd>BACK TO LIGHT TABLE</dd>
-                        <dt>⌘Y</dt>
+                        <dt>Y</dt>
                         <dd>EXIT</dd>
                       </>
                     ) : (
                       <>
-                        <dt>⌘Y</dt>
+                        <dt>Y</dt>
                         <dd>TOGGLE THIS BOARD</dd>
                         <dt>CLICK A DRUM</dt>
                         <dd>ISOLATE THAT CHANNEL</dd>
@@ -1718,7 +1732,9 @@ export default function App() {
                     )
                   ) : (
                     <>
-                      <dt>⌘Y</dt>
+                      <dt>SPACE</dt>
+                      <dd>FIT ↔ 1:1</dd>
+                      <dt>Y</dt>
                       <dd>LIGHT TABLE</dd>
                       <dt>CLICK PROOF</dt>
                       <dd>NEXT DRUM (SHIFT: BACK)</dd>
