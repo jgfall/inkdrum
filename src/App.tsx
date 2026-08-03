@@ -14,6 +14,7 @@ import {
   type SepMode,
 } from './separations'
 import { makeZip, type ZipEntry } from './zip'
+import { readSessionImage, readSessionMeta, writeSessionImage, writeSessionMeta } from './session'
 
 const PREVIEW_MAX = 2048
 const EXPORT_MAX = 4200
@@ -317,13 +318,15 @@ function EyeIcon({ open }: { open: boolean }) {
 }
 
 export default function App() {
-  const [state, setState] = useState<StudioState>(defaultState)
+  const bootSession = useMemo(() => readSessionMeta(), [])
+  const [state, setState] = useState<StudioState>(() => bootSession?.state ?? defaultState())
   const [customRecipes, setCustomRecipes] = useState<SavedRecipe[]>(restoreRecipes)
   const [recipeName, setRecipeName] = useState('')
   const [glError, setGlError] = useState<string | null>(null)
-  const [imgName, setImgName] = useState('SAMPLE — SUNSET.TEST')
+  const [imgName, setImgName] = useState(bootSession?.imgName ?? 'SAMPLE — SUNSET.TEST')
   const [imgDims, setImgDims] = useState({ w: 0, h: 0 })
-  const [zoom, setZoom] = useState<'fit' | number>('fit')
+  const [zoom, setZoom] = useState<'fit' | number>(() => bootSession?.zoom ?? 'fit')
+  const restoreImageRef = useRef(!!bootSession)
   const [busy, setBusy] = useState<string | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const [layerPreview, setLayerPreview] = useState<{ id: string; patch: Partial<InkLayer> } | null>(null)
@@ -410,6 +413,7 @@ export default function App() {
     previewRef.current = preview
     rendererRef.current?.setImage(preview)
     setImgDims({ w: full.width, h: full.height })
+    void writeSessionImage(full)
   }, [])
 
   const glCanvasRef = useRef<HTMLCanvasElement | null>(null)
@@ -423,8 +427,24 @@ export default function App() {
           setGlError('THIS PRESS NEEDS WEBGL2 — TRY A CURRENT BROWSER.')
           return
         }
-        const demo = makeDemoImage()
-        loadSource(demo, demo.width, demo.height)
+        void (async () => {
+          if (restoreImageRef.current) {
+            restoreImageRef.current = false
+            try {
+              const blob = await readSessionImage()
+              if (blob) {
+                const bmp = await createImageBitmap(blob)
+                loadSource(bmp, bmp.width, bmp.height)
+                bmp.close()
+                return
+              }
+            } catch {
+              // fall through to demo
+            }
+          }
+          const demo = makeDemoImage()
+          loadSource(demo, demo.width, demo.height)
+        })()
       }
     },
     [loadSource],
@@ -452,6 +472,14 @@ export default function App() {
       // storage full/blocked — custom recipes remain available this session
     }
   }, [customRecipes])
+
+  // Survive accidental refresh — drums/settings in sessionStorage, art in IndexedDB.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      writeSessionMeta({ state, imgName, zoom })
+    }, 200)
+    return () => window.clearTimeout(timer)
+  }, [state, imgName, zoom])
 
   const loadFile = useCallback(
     async (file: File) => {
