@@ -86,6 +86,86 @@ function stampCanvas(src: HTMLCanvasElement, dest: HTMLCanvasElement | undefined
   ctx.drawImage(src, 0, 0)
 }
 
+/** Ping-pong buffers for mip-style preview downsamples (avoids CSS moiré on screens). */
+let proofScratchA: HTMLCanvasElement | null = null
+let proofScratchB: HTMLCanvasElement | null = null
+
+function proofScratch(which: 'a' | 'b') {
+  if (which === 'a') {
+    if (!proofScratchA) proofScratchA = document.createElement('canvas')
+    return proofScratchA
+  }
+  if (!proofScratchB) proofScratchB = document.createElement('canvas')
+  return proofScratchB
+}
+
+/**
+ * Stamp the proof sheet for on-screen display only.
+ * GL stays at full preview res; when zoomed out we mip-downsample into a
+ * DPR-sized backing store so dense halftones don't moiré under CSS shrink.
+ */
+function stampProofDisplay(
+  src: HTMLCanvasElement,
+  dest: HTMLCanvasElement | undefined,
+  cssW: number,
+  cssH: number,
+) {
+  if (!dest) return
+  const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 2)
+  const tw = Math.max(1, Math.round(Math.min(src.width, cssW * dpr)))
+  const th = Math.max(1, Math.round(Math.min(src.height, cssH * dpr)))
+
+  if (tw >= src.width && th >= src.height) {
+    stampCanvas(src, dest)
+    return
+  }
+
+  let cur: CanvasImageSource = src
+  let cw = src.width
+  let ch = src.height
+  let ping = 0
+
+  while (cw / 2 >= tw && ch / 2 >= th) {
+    const nw = Math.max(tw, Math.floor(cw / 2))
+    const nh = Math.max(th, Math.floor(ch / 2))
+    const tmp = proofScratch(ping % 2 === 0 ? 'a' : 'b')
+    if (tmp.width !== nw || tmp.height !== nh) {
+      tmp.width = nw
+      tmp.height = nh
+    }
+    const tctx = tmp.getContext('2d')!
+    tctx.imageSmoothingEnabled = true
+    tctx.imageSmoothingQuality = 'high'
+    tctx.clearRect(0, 0, nw, nh)
+    tctx.drawImage(cur, 0, 0, nw, nh)
+    cur = tmp
+    cw = nw
+    ch = nh
+    ping++
+  }
+
+  if (dest.width !== tw || dest.height !== th) {
+    dest.width = tw
+    dest.height = th
+  }
+  const ctx = dest.getContext('2d')
+  if (!ctx) return
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'high'
+  ctx.clearRect(0, 0, tw, th)
+  ctx.drawImage(cur, 0, 0, tw, th)
+}
+
+function proofCssSize(pw: number, ph: number, zoom: 'fit' | number, viewport: { w: number; h: number }) {
+  const fitScale = Math.min((viewport.w - 64) / pw, (viewport.h - 64) / ph, 3)
+  const scale = zoom === 'fit' ? fitScale : zoom
+  return {
+    scale,
+    cssW: Math.max(40, pw * scale),
+    cssH: Math.max(40, ph * scale),
+  }
+}
+
 function drawSourceThumb(src: HTMLCanvasElement, dest: HTMLCanvasElement | undefined, max: number) {
   if (!dest) return
   const { w, h } = fitInto(src.width, src.height, max)
@@ -422,8 +502,10 @@ export default function App() {
       if (!r || !p) return
 
       if (!platesOpen) {
+        // Full preview render stays authoritative; only the sheet stamp is display-sized.
         r.render(renderState, p.width, p.height)
-        stampCanvas(r.canvas, plateEls.current.get('proof'))
+        const { cssW, cssH } = proofCssSize(p.width, p.height, zoom, viewport)
+        stampProofDisplay(r.canvas, plateEls.current.get('proof'), cssW, cssH)
         return
       }
 
@@ -476,7 +558,7 @@ export default function App() {
       }
     })
     return () => cancelAnimationFrame(frameReq.current)
-  }, [renderState, imgDims, platesOpen, wipeOpen, isolateId, isoPeekPrint, viewport.w, busy])
+  }, [renderState, imgDims, platesOpen, wipeOpen, isolateId, isoPeekPrint, viewport, zoom, busy])
 
   // ---- viewport tracking ----
   useEffect(() => {
@@ -518,9 +600,8 @@ export default function App() {
 
   const pw = previewRef.current?.width ?? 1
   const ph = previewRef.current?.height ?? 1
+  const { scale, cssW: displayW } = proofCssSize(pw, ph, zoom, viewport)
   const fitScale = Math.min((viewport.w - 64) / pw, (viewport.h - 64) / ph, 3)
-  const scale = zoom === 'fit' ? fitScale : zoom
-  const displayW = Math.max(40, pw * scale)
   const zoomPct = Math.round(scale * 100)
 
   const selected = state.layers.find((l) => l.id === state.selectedId) ?? null
@@ -871,7 +952,8 @@ export default function App() {
     } finally {
       r.setImage(preview)
       r.render(state, preview.width, preview.height)
-      stampCanvas(r.canvas, plateEls.current.get('proof'))
+      const { cssW, cssH } = proofCssSize(preview.width, preview.height, zoom, viewport)
+      stampProofDisplay(r.canvas, plateEls.current.get('proof'), cssW, cssH)
       setBusy(null)
     }
   }
@@ -955,10 +1037,8 @@ export default function App() {
           <h1>
             <img className="brand-logo" src="/logo.png" alt="inkdrum" width={160} height={35} />
           </h1>
-          <span className="brand-sub">RISOGRAPHISH PRINT SHOP</span>
         </div>
         <div className="masthead-actions">
-          <span className="job-ticket">{jobTicket}</span>
           <button className="btn btn-yellow" onClick={randomize}>
             ⚄ RANDOM RUN
           </button>
