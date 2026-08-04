@@ -1197,7 +1197,7 @@ export default function App() {
       <header className="masthead">
         <div className="brand">
           <h1>
-            <img className="brand-logo" src="/logo.png" alt="inkdrum" width={160} height={35} />
+            <img className="brand-logo" src="/logo.png" alt="inkdrum" width={176} height={28} />
           </h1>
         </div>
         <div className="masthead-actions">
