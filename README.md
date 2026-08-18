@@ -64,6 +64,64 @@ image, with a plate label in the bottom margin.
 State persists to localStorage. Export renders at source resolution (or 2×)
 with `preserveDrawingBuffer` + `canvas.toBlob`.
 
+## Recipe Loader
+
+INKDRUM now supports loading external recipe JSON files — complete press setups (drum configurations, paper, screens, registration, and press condition) that can be shared, sold, or distributed separately from the app.
+
+### Loading a Recipe
+
+1. Expand the **"03 HOUSE RECIPES"** section in the left rail
+2. Click **"+ LOAD RECIPE"**
+3. Either:
+   - Click **"📂 LOAD FROM FILE"** and select a `.json` recipe file, or
+   - Paste recipe JSON into the text area and click **"APPLY"**
+4. The recipe instantly updates your current job
+
+### Recipe JSON Schema
+
+See `src/recipeLoader.ts` for the full schema. A minimal example:
+
+```json
+{
+  "name": "My Recipe",
+  "desc": "Optional description",
+  "layers": [
+    {
+      "inkId": "blue",
+      "sep": 0,
+      "tex": 0,
+      "scale": 2.5,
+      "density": 1.0
+    }
+  ],
+  "paperId": "cream",
+  "paperTex": 0.5,
+  "bleed": 0.35,
+  "roller": 0.2,
+  "grain": 0.25,
+  "wear": 0.3
+}
+```
+
+### Exporting Recipes
+
+Save your current press setup as a recipe:
+1. Name your recipe in the **"CUSTOM RECIPES"** input
+2. Click **"JSON"** to download a portable `.json` file
+
+This file can be shared with other INKDRUM users or included in a recipe pack.
+
+## Money Path
+
+INKDRUM core is MIT-licensed and free forever. **Recipe packs** (curated collections of professional press looks) are the supported revenue model:
+
+- App stays open source, $0, public on GitHub
+- Recipe packs sold separately ($19–29) via Gumroad or similar
+- Pack files live outside the public repo (see `recipe-packs/` folder, gitignored)
+- See `recipe-packs/GUMROAD-PACKAGING.md` for packaging and distribution instructions
+
+This keeps the app accessible to everyone while supporting ongoing development through optional premium content.
+
 ## License
 
 MIT © Jackson Fall — see [LICENSE](LICENSE).

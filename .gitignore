@@ -12,6 +12,9 @@ dist
 dist-ssr
 *.local
 
+# Recipe packs (Gumroad paid content — not part of OSS distribution)
+recipe-packs/
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

@@ -503,7 +503,7 @@ button:disabled {
 }
 .recipe-save {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 6px;
 }
 .recipe-save input {
@@ -567,6 +567,58 @@ button:disabled {
   line-height: 1.5;
   letter-spacing: 0.08em;
   color: var(--ink-soft);
+}
+
+.recipe-load-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.recipe-load-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius);
+}
+.recipe-paste-or {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-align: center;
+  color: var(--ink-soft);
+  padding: 4px 0;
+}
+.recipe-paste-input {
+  width: 100%;
+  min-height: 80px;
+  padding: 8px;
+  font: 400 10px/1.4 var(--font-mono);
+  color: var(--ink);
+  background: #fff;
+  border: 1.5px solid var(--ink);
+  border-radius: var(--radius);
+  resize: vertical;
+}
+.recipe-paste-input::placeholder {
+  color: var(--ink-soft);
+  opacity: 0.6;
+}
+.recipe-paste-input:focus {
+  outline: none;
+  border-color: var(--riso-pink);
+}
+.recipe-error {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--riso-red);
+  padding: 6px;
+  background: rgba(241, 80, 96, 0.08);
+  border: 1px solid var(--riso-red);
+  border-radius: var(--radius);
 }
 
 .rail-foot {

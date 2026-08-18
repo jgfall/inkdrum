@@ -15,6 +15,7 @@ import {
 } from './separations'
 import { makeZip, type ZipEntry } from './zip'
 import { readSessionImage, readSessionMeta, writeSessionImage, writeSessionMeta } from './session'
+import { loadRecipeFromJSON, exportRecipeToJSON } from './recipeLoader'
 
 const PREVIEW_MAX = 2048
 const EXPORT_MAX = 4200
@@ -336,6 +337,9 @@ export default function App() {
   const [state, setState] = useState<StudioState>(() => bootSession?.state ?? defaultState())
   const [customRecipes, setCustomRecipes] = useState<SavedRecipe[]>(restoreRecipes)
   const [recipeName, setRecipeName] = useState('')
+  const [recipeJSON, setRecipeJSON] = useState('')
+  const [recipeError, setRecipeError] = useState<string | null>(null)
+  const [loadRecipeOpen, setLoadRecipeOpen] = useState(false)
   const [glError, setGlError] = useState<string | null>(null)
   const [imgName, setImgName] = useState(bootSession?.imgName ?? 'SAMPLE — SUNSET.TEST')
   const [imgDims, setImgDims] = useState({ w: 0, h: 0 })
@@ -419,6 +423,7 @@ export default function App() {
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const recipeFileInputRef = useRef<HTMLInputElement | null>(null)
   const dragRef = useRef<RegDrag | null>(null)
   const panRef = useRef<PanDrag | null>(null)
   const helpRef = useRef<HTMLDivElement | null>(null)
@@ -774,6 +779,50 @@ export default function App() {
 
   const removeCustomRecipe = (id: string) => {
     setCustomRecipes((recipes) => recipes.filter((recipe) => recipe.id !== id))
+  }
+
+  const loadRecipeFile = async (file: File) => {
+    try {
+      const text = await file.text()
+      const result = loadRecipeFromJSON(text)
+      if (!result.success) {
+        setRecipeError(result.error)
+        return
+      }
+      commit((s) => mergeRecipe(s, result.state))
+      setRecipeJSON('')
+      setRecipeError(null)
+      setLoadRecipeOpen(false)
+    } catch {
+      setRecipeError('Failed to read file')
+    }
+  }
+
+  const loadRecipeFromPaste = () => {
+    if (!recipeJSON.trim()) {
+      setRecipeError('Paste a recipe JSON to load')
+      return
+    }
+    const result = loadRecipeFromJSON(recipeJSON)
+    if (!result.success) {
+      setRecipeError(result.error)
+      return
+    }
+    commit((s) => mergeRecipe(s, result.state))
+    setRecipeJSON('')
+    setRecipeError(null)
+    setLoadRecipeOpen(false)
+  }
+
+  const downloadRecipeJSON = () => {
+    const json = exportRecipeToJSON(
+      recipeName.trim() || `INKDRUM-${Date.now().toString(36)}`,
+      undefined,
+      state,
+    )
+    const blob = new Blob([json], { type: 'application/json' })
+    download(blob, `inkdrum-recipe-${Date.now().toString(36)}.json`)
+    setRecipeName('')
   }
 
   const randomize = () => {
@@ -1331,7 +1380,68 @@ export default function App() {
                 <button className="btn btn-mini btn-yellow" type="submit" disabled={state.layers.length === 0}>
                   SAVE
                 </button>
+                <button
+                  className="btn btn-mini btn-outline"
+                  type="button"
+                  disabled={state.layers.length === 0}
+                  onClick={downloadRecipeJSON}
+                  title="Download current setup as JSON"
+                >
+                  JSON
+                </button>
               </form>
+
+              <div className="recipe-load-section">
+                <button
+                  className="btn btn-mini btn-block btn-outline"
+                  onClick={() => {
+                    setLoadRecipeOpen(!loadRecipeOpen)
+                    setRecipeError(null)
+                  }}
+                >
+                  {loadRecipeOpen ? '− CLOSE LOADER' : '+ LOAD RECIPE'}
+                </button>
+                {loadRecipeOpen && (
+                  <div className="recipe-load-panel">
+                    <input
+                      ref={recipeFileInputRef}
+                      type="file"
+                      accept="application/json,.json"
+                      hidden
+                      onChange={(e) => {
+                        const f = e.target.files?.[0]
+                        if (f) loadRecipeFile(f)
+                        e.target.value = ''
+                      }}
+                    />
+                    <button
+                      className="btn btn-mini btn-block"
+                      onClick={() => recipeFileInputRef.current?.click()}
+                    >
+                      📂 LOAD FROM FILE
+                    </button>
+                    <div className="recipe-paste-or">OR PASTE JSON</div>
+                    <textarea
+                      className="recipe-paste-input"
+                      value={recipeJSON}
+                      placeholder='{"name":"My Recipe","layers":[...]}'
+                      rows={4}
+                      onChange={(e) => {
+                        setRecipeJSON(e.target.value)
+                        setRecipeError(null)
+                      }}
+                    />
+                    {recipeError && <div className="recipe-error">{recipeError}</div>}
+                    <button
+                      className="btn btn-mini btn-block btn-yellow"
+                      disabled={!recipeJSON.trim()}
+                      onClick={loadRecipeFromPaste}
+                    >
+                      APPLY
+                    </button>
+                  </div>
+                )}
+              </div>
               {customRecipes.length > 0 ? (
                 <div className="preset-list custom-recipe-list">
                   {customRecipes.map((recipe) => (
